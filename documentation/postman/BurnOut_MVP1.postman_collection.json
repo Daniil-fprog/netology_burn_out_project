@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "56c26448-e850-4a44-894f-e7b6c99546db",
     "name": "BurnOut API — MVP 1",
-    "description": "Коллекция активных endpoint-ов MVP 1. Рекомендуемый порядок: 01 → 08. Перед запуском API выполните alembic upgrade head. По умолчанию используется системный администратор daniil/admin123, создаваемый seed-скриптом приложения. Запрос импорта шаблонов опросов требует ручного выбора JSON-файла.",
+    "description": "Коллекция активных endpoint-ов MVP 1. Рекомендуемый порядок: 01 → 08. Перед запуском выполните alembic upgrade head и запустите backend, Redis и nlp-worker через docker compose up --build. По умолчанию используется системный администратор daniil/admin123, создаваемый seed-скриптом приложения. Запрос импорта шаблонов опросов требует ручного выбора JSON-файла.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -21,8 +21,22 @@
       "script": {
         "type": "text/javascript",
         "exec": [
-          "pm.test('Успешный HTTP-статус', function () {",
-          "    pm.expect(pm.response.code).to.be.oneOf([200, 201, 202]);",
+          "const expectedErrors = {",
+          "    'Запрет исправления подтверждённого опроса — 409': 409,",
+          "    'Запрет исправления деактивированного опроса — 409': 409,",
+          "    'Обратный период нагрузки — 422': 422,",
+          "    'Обратный период списка ответов — 422': 422,",
+          "    'Обратный период охвата опросами — 422': 422,",
+          "    'Обратный период нагрузки и самочувствия — 422': 422,",
+          "    'Обратный период экспорта — 422': 422",
+          "};",
+          "pm.test('Ожидаемый HTTP-статус', function () {",
+          "    const expectedError = expectedErrors[pm.info.requestName];",
+          "    if (expectedError) {",
+          "        pm.expect(pm.response.code).to.eql(expectedError);",
+          "    } else {",
+          "        pm.expect(pm.response.code).to.be.oneOf([200, 201, 202]);",
+          "    }",
           "});"
         ]
       }
@@ -179,8 +193,22 @@
           "request": {
             "method": "GET",
             "url": { "raw": "{{base_url}}/api/v1/users/{{teacher_user_id}}", "host": ["{{base_url}}"], "path": ["api", "v1", "users", "{{teacher_user_id}}"] },
-            "description": "Доступно только system_admin."
-          }
+            "description": "Доступно только system_admin. Возвращает один объект пользователя, а не массив."
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Получен один объект пользователя', function () {",
+                "    const data = pm.response.json();",
+                "    pm.expect(data).to.be.an('object');",
+                "    pm.expect(data).to.not.be.an('array');",
+                "    pm.expect(String(data.id)).to.eql(pm.collectionVariables.get('teacher_user_id'));",
+                "});"
+              ]
+            }
+          }]
         }
       ]
     },
@@ -382,7 +410,14 @@
               "type": "text/javascript",
               "exec": [
                 "if (pm.response.code === 201) {",
-                "    pm.collectionVariables.set('daily_log_id', pm.response.json().actual.id);",
+                "    const data = pm.response.json();",
+                "    pm.collectionVariables.set('daily_log_id', data.actual.id);",
+                "    pm.test('Возвращены отдельные работы журнала', function () {",
+                "        pm.expect(data.actual.entries).to.be.an('array').with.lengthOf(1);",
+                "        const entry = data.actual.entries[0];",
+                "        pm.expect(entry).to.include.keys('id', 'work_type_id', 'duration_hours', 'location', 'comment');",
+                "        pm.expect(entry.duration_hours).to.eql(2.5);",
+                "    });",
                 "}"
               ]
             }
@@ -419,6 +454,34 @@
               ]
             }
           }
+        },
+        {
+          "name": "Обратный период нагрузки — 422",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/schools/{{school_id}}/workload/daily?teacher_id={{teacher_id}}&date_from={{date_to}}&date_to={{date_from}}",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "schools", "{{school_id}}", "workload", "daily"],
+              "query": [
+                { "key": "teacher_id", "value": "{{teacher_id}}" },
+                { "key": "date_from", "value": "{{date_to}}" },
+                { "key": "date_to", "value": "{{date_from}}" }
+              ]
+            }
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Обратный период отклонён', function () {",
+                "    pm.response.to.have.status(422);",
+                "    pm.expect(pm.response.json().detail).to.eql('date_from позже date_to');",
+                "});"
+              ]
+            }
+          }]
         }
       ]
     },
@@ -489,11 +552,31 @@
           }
         },
         {
-          "name": "Получить ответ",
+          "name": "Получить ответ и проверить NLP-анализ",
           "request": {
             "method": "GET",
-            "url": { "raw": "{{base_url}}/api/v1/schools/{{school_id}}/survey-responses/{{survey_response_id}}", "host": ["{{base_url}}"], "path": ["api", "v1", "schools", "{{school_id}}", "survey-responses", "{{survey_response_id}}"] }
-          }
+            "url": { "raw": "{{base_url}}/api/v1/schools/{{school_id}}/survey-responses/{{survey_response_id}}", "host": ["{{base_url}}"], "path": ["api", "v1", "schools", "{{school_id}}", "survey-responses", "{{survey_response_id}}"] },
+            "description": "NLP выполняется отдельным worker через Redis. Если статус pending/processing, повторите запрос через несколько секунд."
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "const analyses = pm.response.json().text_analyses;",
+                "pm.test('NLP-анализ присутствует', function () {",
+                "    pm.expect(analyses).to.be.an('array').that.is.not.empty;",
+                "    pm.expect(analyses[0].status).to.be.oneOf(['pending', 'processing', 'completed', 'failed']);",
+                "});",
+                "if (analyses.length && analyses[0].status === 'completed') {",
+                "    pm.test('NLP score сохранён', function () {",
+                "        pm.expect(analyses[0].result).to.include.keys('sentiment_label', 'sentiment_score', 'model_confidence');",
+                "        pm.expect(analyses[0].result.sentiment_score).to.be.a('number');",
+                "    });",
+                "}"
+              ]
+            }
+          }]
         },
         {
           "name": "Подтвердить прохождение опроса",
@@ -508,6 +591,31 @@
             "url": { "raw": "{{base_url}}/api/v1/schools/{{school_id}}/survey-responses/{{survey_response_id}}/approve", "host": ["{{base_url}}"], "path": ["api", "v1", "schools", "{{school_id}}", "survey-responses", "{{survey_response_id}}", "approve"] },
             "description": "Владелец-преподаватель меняет статус созданного черновика на approved. Маршрут не проверяет ответы или согласие."
           }
+        },
+        {
+          "name": "Запрет исправления подтверждённого опроса — 409",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"description\": \"Попытка изменить подтверждённый опрос\",\n  \"answers\": {\n    \"fatigue_score\": 3\n  }\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/v1/schools/{{school_id}}/survey-responses/{{survey_response_id}}/corrections", "host": ["{{base_url}}"], "path": ["api", "v1", "schools", "{{school_id}}", "survey-responses", "{{survey_response_id}}", "corrections"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Подтверждённый опрос нельзя исправить', function () {",
+                "    pm.response.to.have.status(409);",
+                "    pm.expect(pm.response.json().detail).to.eql('Исправлять можно только черновик опроса');",
+                "});"
+              ]
+            }
+          }]
         },
         {
           "name": "Список ответов",
@@ -528,6 +636,33 @@
               ]
             }
           }
+        },
+        {
+          "name": "Обратный период списка ответов — 422",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/schools/{{school_id}}/survey-responses?date_from={{date_to}}&date_to={{date_from}}",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "schools", "{{school_id}}", "survey-responses"],
+              "query": [
+                { "key": "date_from", "value": "{{date_to}}" },
+                { "key": "date_to", "value": "{{date_from}}" }
+              ]
+            }
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Обратный период отклонён', function () {",
+                "    pm.response.to.have.status(422);",
+                "    pm.expect(pm.response.json().detail).to.eql('date_from позже date_to');",
+                "});"
+              ]
+            }
+          }]
         }
       ]
     },
@@ -551,6 +686,34 @@
           }
         },
         {
+          "name": "Обратный период охвата опросами — 422",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/schools/{{school_id}}/survey-analytics/completion?date_from={{date_to}}&date_to={{date_from}}&teacher_id={{teacher_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "schools", "{{school_id}}", "survey-analytics", "completion"],
+              "query": [
+                { "key": "date_from", "value": "{{date_to}}" },
+                { "key": "date_to", "value": "{{date_from}}" },
+                { "key": "teacher_id", "value": "{{teacher_id}}" }
+              ]
+            }
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Обратный период отклонён', function () {",
+                "    pm.response.to.have.status(422);",
+                "    pm.expect(pm.response.json().detail).to.eql('date_from позже date_to');",
+                "});"
+              ]
+            }
+          }]
+        },
+        {
           "name": "Нагрузка и самочувствие",
           "request": {
             "method": "GET",
@@ -564,6 +727,33 @@
               ]
             }
           }
+        },
+        {
+          "name": "Обратный период нагрузки и самочувствия — 422",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/schools/{{school_id}}/teachers/{{teacher_id}}/workload-and-wellbeing?date_from={{date_to}}&date_to={{date_from}}",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "schools", "{{school_id}}", "teachers", "{{teacher_id}}", "workload-and-wellbeing"],
+              "query": [
+                { "key": "date_from", "value": "{{date_to}}" },
+                { "key": "date_to", "value": "{{date_from}}" }
+              ]
+            }
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Обратный период отклонён', function () {",
+                "    pm.response.to.have.status(422);",
+                "    pm.expect(pm.response.json().detail).to.eql('date_from позже date_to');",
+                "});"
+              ]
+            }
+          }]
         },
         {
           "name": "Экспорт опросов — JSON",
@@ -582,6 +772,93 @@
             },
             "description": "Допустимые format: json, csv, xlsx. Экспорт фиксируется в audit_events."
           }
+        },
+        {
+          "name": "Экспорт опросов — CSV",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/schools/{{school_id}}/surveys/exports?format=csv&report=responses&date_from={{date_from}}&date_to={{date_to}}",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "schools", "{{school_id}}", "surveys", "exports"],
+              "query": [
+                { "key": "format", "value": "csv" },
+                { "key": "report", "value": "responses" },
+                { "key": "date_from", "value": "{{date_from}}" },
+                { "key": "date_to", "value": "{{date_to}}" }
+              ]
+            }
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Получен CSV', function () {",
+                "    pm.response.to.have.status(200);",
+                "    pm.expect(pm.response.headers.get('Content-Type')).to.include('text/csv');",
+                "});"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "Экспорт опросов — XLSX",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/schools/{{school_id}}/surveys/exports?format=xlsx&report=responses&date_from={{date_from}}&date_to={{date_to}}",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "schools", "{{school_id}}", "surveys", "exports"],
+              "query": [
+                { "key": "format", "value": "xlsx" },
+                { "key": "report", "value": "responses" },
+                { "key": "date_from", "value": "{{date_from}}" },
+                { "key": "date_to", "value": "{{date_to}}" }
+              ]
+            }
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Получен XLSX', function () {",
+                "    pm.response.to.have.status(200);",
+                "    pm.expect(pm.response.headers.get('Content-Type')).to.include('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');",
+                "});"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "Обратный период экспорта — 422",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/schools/{{school_id}}/surveys/exports?format=json&report=responses&date_from={{date_to}}&date_to={{date_from}}",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "schools", "{{school_id}}", "surveys", "exports"],
+              "query": [
+                { "key": "format", "value": "json" },
+                { "key": "report", "value": "responses" },
+                { "key": "date_from", "value": "{{date_to}}" },
+                { "key": "date_to", "value": "{{date_from}}" }
+              ]
+            }
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Обратный период отклонён', function () {",
+                "    pm.response.to.have.status(422);",
+                "    pm.expect(pm.response.json().detail).to.eql('date_from позже date_to');",
+                "});"
+              ]
+            }
+          }]
         },
         {
           "name": "POST /surveys/templates/import — импорт шаблонов",
@@ -646,6 +923,35 @@
             "url": { "raw": "{{base_url}}/api/v1/schools/{{school_id}}/survey-responses/{{survey_response_id}}/approve", "host": ["{{base_url}}"], "path": ["api", "v1", "schools", "{{school_id}}", "survey-responses", "{{survey_response_id}}", "approve"] },
             "description": "Только system_admin меняет статус прохождения опроса на deactivated."
           }
+        },
+        {
+          "name": "Запрет исправления деактивированного опроса — 409",
+          "auth": {
+            "type": "bearer",
+            "bearer": [{ "key": "token", "value": "{{teacher_access_token}}", "type": "string" }]
+          },
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"description\": \"Попытка изменить деактивированный опрос\",\n  \"answers\": {\n    \"fatigue_score\": 3\n  }\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/v1/schools/{{school_id}}/survey-responses/{{survey_response_id}}/corrections", "host": ["{{base_url}}"], "path": ["api", "v1", "schools", "{{school_id}}", "survey-responses", "{{survey_response_id}}", "corrections"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Деактивированный опрос нельзя исправить', function () {",
+                "    pm.response.to.have.status(409);",
+                "    pm.expect(pm.response.json().detail).to.eql('Исправлять можно только черновик опроса');",
+                "});"
+              ]
+            }
+          }]
         }
       ]
     }
