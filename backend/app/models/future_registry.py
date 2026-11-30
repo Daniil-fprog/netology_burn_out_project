@@ -8,7 +8,7 @@ from app.models.access import UserSchoolGroupAssignmentModel
 from app.models.export import ExportJobModel
 from app.models.import_batch import ImportBatchModel
 from app.models.organization import SchoolGroupModel, SchoolGroupSchoolModel
-from app.models.survey import SurveyNLPAnalysisModel, SurveyResponseRevisionModel
+from app.models.survey import SurveyNLPAnalysisModel
 from app.models.workload import (
     PlannedWorkItemModel,
     TeacherWorkloadNormModel,
@@ -22,7 +22,6 @@ __all__ = [
     "SchoolGroupModel",
     "SchoolGroupSchoolModel",
     "SurveyNLPAnalysisModel",
-    "SurveyResponseRevisionModel",
     "PlannedWorkItemModel",
     "TeacherWorkloadNormModel",
     "WorkloadPlanVersionModel",

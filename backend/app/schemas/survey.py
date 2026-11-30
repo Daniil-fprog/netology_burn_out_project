@@ -134,17 +134,6 @@ class SurveyResponseOut(ORMModel):
     updated_at: datetime
 
 
-class SurveyResponseRevisionOut(ORMModel):
-    id: str
-    response_id: str
-    revision_no: int
-    actor_id: int | None
-    reason: str | None
-    previous_answers_jsonb: dict[str, Any]
-    changed_at: datetime
-    change_type: str
-
-
 class SurveyNLPAnalysisOut(ORMModel):
     id: str
     response_id: str

@@ -50,7 +50,7 @@
 
 - **Принимает:** сессию БД и признак включения архивных записей.
 - **Возвращает:** список моделей типов работ.
-- **Используется:** `GET /api/v1/work-types` в [workload.py](../backend/app/api/routers/workload.py).
+- **Используется:** `GET /api/v1/work-types` в [work_types.py](../backend/app/api/routers/work_types.py).
 
 ### `create_work_type`
 
@@ -58,7 +58,7 @@
 
 - **Принимает:** данные типа работы, идентификатор пользователя и сессию БД.
 - **Возвращает:** созданную модель типа работы.
-- **Используется:** `POST /api/v1/work-types` в [workload.py](../backend/app/api/routers/workload.py).
+- **Используется:** `POST /api/v1/work-types` в [work_types.py](../backend/app/api/routers/work_types.py).
 
 ### `update_work_type`
 
@@ -66,7 +66,7 @@
 
 - **Принимает:** идентификатор типа, изменяемые данные, идентификатор пользователя и сессию БД.
 - **Возвращает:** обновлённую модель типа работы.
-- **Используется:** `PATCH /api/v1/work-types/{work_type_id}` в [workload.py](../backend/app/api/routers/workload.py).
+- **Используется:** `PATCH /api/v1/work-types/{work_type_id}` в [work_types.py](../backend/app/api/routers/work_types.py).
 
 ### `archive_work_type`
 
@@ -74,7 +74,7 @@
 
 - **Принимает:** идентификатор типа работы, идентификатор пользователя и сессию БД.
 - **Возвращает:** архивированную модель типа работы.
-- **Используется:** `POST /api/v1/work-types/{work_type_id}/archive` в [workload.py](../backend/app/api/routers/workload.py).
+- **Используется:** `POST /api/v1/work-types/{work_type_id}/archive` в [work_types.py](../backend/app/api/routers/work_types.py).
 
 ## 4. Сервис аналитики плановой нагрузки
 
@@ -88,7 +88,7 @@
 
 - **Принимает:** сессию БД, множество идентификаторов школ, начало и конец периода.
 - **Возвращает:** границы периода, KPI, недельную динамику, распределение по предметам и школам, а также показатели по педагогам.
-- **Используется:** `GET /api/v1/dashboard/planned` в [workload.py](../backend/app/api/routers/workload.py).
+- **Используется:** будущим `GET /api/v1/dashboard/planned` в [workload_plan.py](../backend/app/api/routers/workload_plan.py).
 
 ### `_empty_dashboard`
 
@@ -188,7 +188,7 @@
 
 - **Принимает:** педагога, плановые элементы и необязательный дневной журнал факта.
 - **Возвращает:** дневную структуру с планом, фактом и вычисленными метриками.
-- **Используется:** дневной нагрузкой, единым отчётом за период, изменением факта и XLSX-экспортом в [workload.py](../backend/app/api/routers/workload.py).
+- **Используется:** дневной нагрузкой, единым отчётом за период и изменением факта в [workload.py](../backend/app/api/routers/workload.py), а также будущим XLSX-экспортом в [workload_plan.py](../backend/app/api/routers/workload_plan.py).
 
 ### `_sheet_rows`
 
@@ -204,7 +204,7 @@
 
 - **Принимает:** содержимое XLSX-файла в байтах.
 - **Возвращает:** разобранные нормы и планы, пустой набор фактических данных, ошибки и предупреждения.
-- **Используется:** проверкой и выполнением импорта в [workload.py](../backend/app/api/routers/workload.py), а также внутри `import_workbook`.
+- **Используется:** проверкой и выполнением импорта в [workload_plan.py](../backend/app/api/routers/workload_plan.py), а также внутри `import_workbook`.
 
 ### `validation_report`
 
@@ -212,7 +212,7 @@
 
 - **Принимает:** сессию БД, школу, разобранную книгу, режим импорта и дату начала действия.
 - **Возвращает:** признак корректности, версию шаблона, сводные счётчики, ошибки и предупреждения.
-- **Используется:** `POST /api/v1/schools/{school_id}/workload/imports/validate` в [workload.py](../backend/app/api/routers/workload.py) и внутри `import_workbook`.
+- **Используется:** будущим `POST /api/v1/schools/{school_id}/workload/imports/validate` в [workload_plan.py](../backend/app/api/routers/workload_plan.py) и внутри `import_workbook`.
 
 ### `_row_durations`
 
@@ -228,7 +228,7 @@
 
 - **Принимает:** сессию БД, школу, содержимое и имя файла, режим, дату действия, пользователя и ключ сохранённого файла.
 - **Возвращает:** модель завершённой операции импорта со счётчиками и отчётом проверки.
-- **Используется:** `POST /api/v1/schools/{school_id}/workload/imports` в [workload.py](../backend/app/api/routers/workload.py).
+- **Используется:** будущим `POST /api/v1/schools/{school_id}/workload/imports` в [workload_plan.py](../backend/app/api/routers/workload_plan.py).
 
 ## 7. Сервис аналитики нагрузки
 
@@ -255,6 +255,6 @@
 ## 8. Связь сервисов с API
 
 - [user_service.py](../backend/app/services/user_service.py) используется роутерами [users.py](../backend/app/api/routers/users.py) и [auth.py](../backend/app/api/routers/auth.py).
-- [work_type_service.py](../backend/app/services/work_type_service.py), [analytics_service.py](../backend/app/services/analytics_service.py) и [workload_service.py](../backend/app/services/workload_service.py) используются роутером [workload.py](../backend/app/api/routers/workload.py).
+- [work_type_service.py](../backend/app/services/work_type_service.py) используется роутером [work_types.py](../backend/app/api/routers/work_types.py); [workload_service.py](../backend/app/services/workload_service.py) используется активным роутером [workload.py](../backend/app/api/routers/workload.py) и будущим роутером [workload_plan.py](../backend/app/api/routers/workload_plan.py), который также использует [analytics_service.py](../backend/app/services/analytics_service.py).
 - [survey_service.py](../backend/app/services/survey_service.py) используется роутером [surveys.py](../backend/app/api/routers/surveys.py); `response_dict`, `pseudo` и `total` также используются аналитическим роутером [workload_analytic.py](../backend/app/api/routers/workload_analytic.py), при этом `pseudo` расположен в [workload_analytic_service.py](../backend/app/services/workload_analytic_service.py).
 - Эндпоинты, которые не перечислены в этом документе, выполняют операции непосредственно в роутерах и не используют отдельный бизнес-сервис.

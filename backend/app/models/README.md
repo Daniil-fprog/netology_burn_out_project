@@ -18,7 +18,7 @@ The source files contain both the first MVP domain and models reserved for later
 | School groups | `school_groups`, `school_group_schools`, `user_school_group_assignments` |
 | Import and export | `workload_import_batches`, `export_jobs` |
 | Planned workload | `workload_teacher_norms`, `workload_plan_versions`, `workload_planned_items` |
-| Advanced survey processing | `survey_response_revisions`, `survey_nlp_analyses` |
+| Advanced survey processing | `survey_nlp_analyses` |
 
 Do not use reserved tables in new MVP routes, services, schemas, seeds, or queries until their area is explicitly activated. Do not delete the models or remove their migration-only imports from `app.models.future_registry`.
 

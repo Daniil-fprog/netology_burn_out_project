@@ -34,7 +34,6 @@ FUTURE_TABLES = frozenset(
         "workload_teacher_norms",
         "workload_plan_versions",
         "workload_planned_items",
-        "survey_response_revisions",
         "survey_nlp_analyses",
     }
 )

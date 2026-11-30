@@ -1,4 +1,4 @@
-"""Versioned wellbeing surveys, responses, revisions and NLP results."""
+"""Versioned wellbeing surveys, responses and NLP results."""
 
 from sqlalchemy import (
     Boolean,
@@ -148,27 +148,6 @@ class SurveyAnswerModel(TimestampMixin, Base):
     )
     value_jsonb = Column(JSON, nullable=False)
     question = relationship("SurveyQuestionModel")
-
-
-class SurveyResponseRevisionModel(Base):
-    """An immutable snapshot retained when an approved response changes."""
-
-    __tablename__ = "survey_response_revisions"
-    __table_args__ = (
-        UniqueConstraint("response_id", "revision_no", name="uq_response_revision"),
-    )
-    id = Column(String(36), primary_key=True, default=new_uuid)
-    response_id = Column(
-        String(36),
-        ForeignKey("survey_responses.id", ondelete="RESTRICT"),
-        nullable=False,
-    )
-    revision_no = Column(Integer, nullable=False)
-    actor_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"))
-    reason = Column(Text)
-    previous_answers_jsonb = Column(JSON, nullable=False)
-    changed_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
-    change_type = Column(String(20), nullable=False)
 
 
 class SurveyNLPAnalysisModel(Base):

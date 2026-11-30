@@ -24,7 +24,6 @@ from app.models.survey import (
     SurveyNLPAnalysisModel,
     SurveyQuestionModel,
     SurveyResponseModel,
-    SurveyResponseRevisionModel,
     SurveyTemplateModel,
 )
 from app.models.teacher import TeacherModel
@@ -283,7 +282,7 @@ def correct_response(
     db: Session = Depends(get_db),
     user: UserModel = Depends(get_current_user),
 ):
-    """Изменяет ответы непринятого опроса и сохраняет предыдущую версию в истории."""
+    """Изменяет ответы непринятого опроса и фиксирует изменение в аудите."""
 
     require_school_access(db, user.id, school_id, {"teacher"})
     own_teacher = require_own_teacher(db, user.id, school_id)
@@ -298,17 +297,17 @@ def correct_response(
     current = {a.question.code: a.value_jsonb for a in item.answers}
     merged = {**current, **data.answers}
     values = validate_answers(questions, merged, True)
-    revision_no = (
-        db.query(SurveyResponseRevisionModel).filter_by(response_id=item.id).count() + 1
-    )
     db.add(
-        SurveyResponseRevisionModel(
-            response_id=item.id,
-            revision_no=revision_no,
+        AuditEventModel(
             actor_id=user.id,
-            reason=data.description,
-            previous_answers_jsonb=current,
-            change_type="correct",
+            action="correct",
+            entity_type="survey_response",
+            entity_id=item.id,
+            school_id=school_id,
+            changes={
+                "description": data.description,
+                "answer_codes": sorted(data.answers),
+            },
         )
     )
     by_q = {a.question_id: a for a in item.answers}
@@ -488,6 +487,8 @@ def export_surveys(
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": 'attachment; filename="survey_responses.xlsx"'},
     )
+
+
 
 
 @future_router.get("/schools/{school_id}/ml/teacher-wellbeing/dataset")

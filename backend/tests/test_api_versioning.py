@@ -1,6 +1,6 @@
 """Contract tests for the public API v1 prefix."""
 
-from app.api.routers import surveys, workload_analytic
+from app.api.routers import surveys, workload, workload_analytic, workload_plan
 
 
 def test_application_endpoints_use_v1_prefix(client):
@@ -37,6 +37,25 @@ def test_mvp2_endpoints_are_not_registered(client):
         "/api/v1/schools/{school_id}/ml/teacher-wellbeing/dataset",
     }
     assert paths.isdisjoint(disabled_paths)
+
+
+def test_planned_workload_routes_are_isolated_from_actual_workload_router():
+    planned_paths = {route.path for route in workload_plan.router.routes}
+    actual_paths = {route.path for route in workload.router.routes}
+    expected_planned_paths = {
+        "/dashboard/planned",
+        "/schools/{school_id}/teachers/{teacher_id}/norms",
+        "/schools/{school_id}/workload/imports",
+        "/schools/{school_id}/workload/imports/validate",
+        "/schools/{school_id}/workload/exports",
+        "/schools/{school_id}/workload/template",
+    }
+    assert expected_planned_paths <= planned_paths
+    assert expected_planned_paths.isdisjoint(actual_paths)
+    assert actual_paths == {
+        "/schools/{school_id}/workload/daily",
+        "/schools/{school_id}/workload/daily/{record_id}",
+    }
 
 
 def test_standalone_survey_consent_endpoints_are_removed(client):
