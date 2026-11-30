@@ -250,30 +250,6 @@ section {
     color: var(--text-secondary);
 }
 
-.mockup-card__ai {
-    background-color: var(--accent-blue);
-    padding: 1rem;
-    border-radius: var(--border-radius-md);
-}
-
-.mockup-card__ai-title {
-    font-weight: 600;
-    margin-bottom: 0.75rem;
-    font-size: 1rem;
-}
-
-.mockup-card__insights {
-    display: flex;
-    gap: 1rem;
-}
-
-.mockup-card__insight {
-    background-color: white;
-    padding: 0.75rem;
-    border-radius: 12px;
-    flex: 1;
-    text-align: center;
-}
 
 /* Features Section */
 .features__grid {

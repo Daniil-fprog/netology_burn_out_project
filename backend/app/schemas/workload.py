@@ -1,11 +1,11 @@
-"""Schemas for norms, versioned plans and daily actual work entries."""
+"""Schemas for daily actual work entries."""
 
 from datetime import date, datetime
 from decimal import Decimal
 
 from pydantic import BaseModel, Field, model_validator
 
-from app.core.enum import DailyLogStatus, DayType, PlanStatus, WorkLocation, WorkUnit
+from app.core.enum import DailyLogStatus, DayType, WorkLocation, WorkUnit
 from app.core.work_duration import to_clock_hours
 from app.schemas.common import ORMModel
 
@@ -27,79 +27,6 @@ class ClockHourDurationInput(BaseModel):
             self.duration_hours = to_clock_hours(self.duration, self.unit)
             self.duration = None
         return self
-
-
-class WorkloadNormCreate(BaseModel):
-    teacher_id: str
-    effective_from: date
-    effective_to: date | None = None
-    contract_teaching_hours_per_week: Decimal = Field(ge=0, max_digits=6, decimal_places=2)
-    standard_teaching_hours_per_rate: Decimal = Field(gt=0, max_digits=6, decimal_places=2)
-    comment: str | None = None
-    plan_source: str | None = Field(default=None, max_length=255)
-
-    @model_validator(mode="after")
-    def valid_period(self):
-        if self.effective_to is not None and self.effective_to < self.effective_from:
-            raise ValueError("effective_to must not be earlier than effective_from")
-        return self
-
-
-class WorkloadNormOut(WorkloadNormCreate, ORMModel):
-    id: str
-    source_import_id: str | None
-    created_at: datetime
-    updated_at: datetime
-
-
-class WorkloadPlanVersionCreate(BaseModel):
-    school_id: str
-    version: int = Field(ge=1)
-    status: PlanStatus = PlanStatus.DRAFT
-    effective_from: date
-    effective_to: date
-    source_import_id: str | None = None
-    change_comment: str | None = None
-
-    @model_validator(mode="after")
-    def valid_period(self):
-        if self.effective_to < self.effective_from:
-            raise ValueError("effective_to must not be earlier than effective_from")
-        return self
-
-
-class WorkloadPlanVersionOut(WorkloadPlanVersionCreate, ORMModel):
-    id: str
-    created_by: int | None
-    published_at: datetime | None
-    created_at: datetime
-    updated_at: datetime
-
-
-class PlannedWorkItemCreate(ClockHourDurationInput):
-    plan_version_id: str
-    teacher_id: str
-    work_type_id: str
-    work_date: date
-    day_type: DayType
-    subject: str | None = Field(default=None, max_length=150)
-    sequence_no: int = Field(default=1, ge=1)
-    comment: str | None = None
-
-
-class PlannedWorkItemOut(ORMModel):
-    id: str
-    plan_version_id: str
-    teacher_id: str
-    work_type_id: str
-    work_date: date
-    day_type: DayType
-    subject: str | None
-    duration_hours: Decimal
-    sequence_no: int
-    comment: str | None
-    created_at: datetime
-    updated_at: datetime
 
 
 class ActualWorkEntryCreate(ClockHourDurationInput):

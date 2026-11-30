@@ -12,7 +12,7 @@ PyJWT==2.12.1
 
 joblib==1.5.3
 numpy==2.4.4
-scikit-learn==1.8.0
+scikit-learn==1.6.1
 
 python-multipart
 openpyxl==3.1.5

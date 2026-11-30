@@ -6,8 +6,7 @@ from decimal import Decimal
 import pytest
 from pydantic import ValidationError
 
-from app.core.enum import DayType, RoleCode, WorkLocation, WorkUnit, WorkloadTemplateWorkTypeCode
-from app.core.workload_import_contract import DAY_TYPES, WORK_TYPE_CODES
+from app.core.enum import DayType, RoleCode, WorkLocation, WorkUnit
 from app.db.database import Base
 from app.schemas.work_type import WorkTypeCreate
 from app.schemas.survey import SurveyResponseRequest
@@ -16,11 +15,13 @@ from app.schemas.workload import ActualWorkEntryCreate, DailyWorkLogCreate
 
 def test_required_domain_tables_are_registered():
     expected = {
-        "roles", "user_roles", "school_groups", "school_group_schools",
-        "user_school_group_assignments", "workload_types", "workload_plan_versions",
-        "workload_planned_items", "workload_daily_logs", "workload_actual_entries", "export_jobs",
+        "users", "roles", "user_roles", "schools", "teachers",
+        "user_school_access", "workload_types", "workload_daily_logs",
+        "workload_actual_entries", "survey_templates", "survey_questions",
+        "survey_responses", "survey_answers", "survey_nlp_analyses",
+        "audit_events",
     }
-    assert expected <= set(Base.metadata.tables)
+    assert set(Base.metadata.tables) == expected
     assert "permissions" not in Base.metadata.tables
     assert "role_permissions" not in Base.metadata.tables
     assert "survey_export_jobs" not in Base.metadata.tables
@@ -41,11 +42,6 @@ def test_role_codes_match_specification():
     assert {role.value for role in RoleCode} == {
         "teacher", "director", "head", "group_head", "system_admin",
     }
-
-
-def test_workload_import_contract_is_derived_from_enums():
-    assert DAY_TYPES == frozenset(item.value for item in DayType)
-    assert WORK_TYPE_CODES == tuple(item.value for item in WorkloadTemplateWorkTypeCode)
 
 
 def test_work_type_has_no_persistence_unit_fields():

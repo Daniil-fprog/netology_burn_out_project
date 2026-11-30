@@ -18,6 +18,7 @@ from app.schemas.teacher import TeacherCreate, TeacherOut, TeacherUpdate
 from app.schemas.work_type import WorkTypeCreate, WorkTypeOut, WorkTypeUpdate
 from app.schemas.survey import (
     SurveyAnswerOut,
+    SurveyNLPAnalysisOut,
     SurveyQuestionDefinition,
     SurveyQuestionOut,
     SurveyResponseCreate,
@@ -58,6 +59,7 @@ __all__ = [
     "WorkTypeOut",
     "WorkTypeUpdate",
     "SurveyAnswerOut",
+    "SurveyNLPAnalysisOut",
     "SurveyQuestionDefinition",
     "SurveyQuestionOut",
     "SurveyResponseCreate",

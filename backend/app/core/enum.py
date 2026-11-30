@@ -29,34 +29,10 @@ class DayType(str, Enum):
     OTHER = "Другое"
 
 
-class WorkloadTemplateWorkTypeCode(str, Enum):
-    """Fixed work-type columns supported by workload template version 1.0.
-
-    This is not the complete work-type directory: additional categories remain
-    configurable in the database.
-    """
-
-    LESSONS = "lessons"
-    SUBSTITUTIONS = "substitutions"
-    PREPARATION = "preparation"
-    GRADING = "grading"
-    DOCUMENTATION = "documentation"
-    PARENT_COMMUNICATION = "parent_communication"
-    CLASS_MANAGEMENT = "class_management"
-    MEETINGS_METHODOLOGY = "meetings_methodology"
-    OTHER = "other"
-
-
 class DailyLogStatus(str, Enum):
     NOT_STARTED = "not_started"
     DRAFT = "draft"
     COMPLETED = "completed"
-
-
-class PlanStatus(str, Enum):
-    DRAFT = "draft"
-    PUBLISHED = "published"
-    ARCHIVED = "archived"
 
 
 class SurveyCadence(str, Enum):
@@ -69,9 +45,3 @@ class SurveyResponseStatus(str, Enum):
     DRAFT = "draft"
     APPROVED = "approved"
     DEACTIVATED = "deactivated"
-
-
-class ExportFormat(str, Enum):
-    XLSX = "xlsx"
-    CSV = "csv"
-    JSON = "json"

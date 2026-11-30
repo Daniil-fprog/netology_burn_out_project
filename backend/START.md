@@ -149,7 +149,7 @@ docker images mindmood-backend
 mkdir -p ../data/backend-db ../data/cache
 ```
 
-В `../data/backend-db` будут храниться SQLite-база и загруженные файлы, а в `../data/cache` — кэш ML-моделей. Эти данные сохранятся после удаления контейнера.
+В `../data/backend-db` будут храниться SQLite-база и загруженные файлы, а в `../data/cache` — кэш модели перевода. Эти данные сохранятся после удаления контейнера.
 
 ### 2.3. Запустить контейнер
 
@@ -160,7 +160,7 @@ docker run -d \
   -p 8000:8000 \
   -e DATABASE_URL=sqlite:////app/db_store/burn_out.db \
   -v "$(pwd)/../data/backend-db:/app/db_store" \
-  -v "$(pwd)/../data/cache:/app/.cache/huggingface" \
+  -v "$(pwd)/../data/cache:/cache/huggingface" \
   mindmood-backend:local \
   sh -c 'alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000'
 ```

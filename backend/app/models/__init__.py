@@ -1,8 +1,4 @@
-"""Public SQLAlchemy model surface for MVP service development.
-
-Future models remain in their semantic modules, but are deliberately not
-re-exported here. New services must import models from ``app.models``.
-"""
+"""Public SQLAlchemy model surface for MVP 1."""
 
 from app.models.access import UserSchoolAccessModel
 from app.models.audit import AuditEventModel
@@ -10,6 +6,7 @@ from app.models.organization import SchoolModel
 from app.models.role import RoleModel, UserRoleModel
 from app.models.survey import (
     SurveyAnswerModel,
+    SurveyNLPAnalysisModel,
     SurveyQuestionModel,
     SurveyResponseModel,
     SurveyTemplateModel,
@@ -33,5 +30,6 @@ __all__ = [
     "SurveyQuestionModel",
     "SurveyResponseModel",
     "SurveyAnswerModel",
+    "SurveyNLPAnalysisModel",
     "AuditEventModel",
 ]

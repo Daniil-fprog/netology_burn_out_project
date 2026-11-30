@@ -17,9 +17,9 @@ RUN pip install --upgrade pip \
 
 COPY . .
 
-RUN mkdir -p db .cache/huggingface
+RUN mkdir -p db /cache/huggingface
 
-ENV HF_HOME=/app/.cache/huggingface
+ENV HF_HOME=/cache/huggingface
 
 EXPOSE 8000
 

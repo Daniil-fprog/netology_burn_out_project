@@ -217,6 +217,22 @@ def response_dict(response: SurveyResponseModel, include_comments: bool = True) 
         if not include_comments and item.question.type == "long_text":
             continue
         answers[item.question.code] = item.value_jsonb
+    analyses = [
+        {
+            "id": item.id,
+            "answer_id": item.answer_id,
+            "question_code": item.answer.question.code,
+            "status": item.status,
+            "model_name": item.model_name,
+            "model_version": item.model_version,
+            "schema_version": item.schema_version,
+            "result": item.result_jsonb,
+            "error_code": item.error_code,
+            "analyzed_at": item.analyzed_at,
+        }
+        for item in response.analyses
+        if not item.stale
+    ]
     return {
         "id": response.id,
         "school_id": response.school_id,
@@ -237,5 +253,6 @@ def response_dict(response: SurveyResponseModel, include_comments: bool = True) 
         "created_at": response.created_at,
         "updated_at": response.updated_at,
         "answers": answers,
+        "text_analyses": analyses,
     }
 

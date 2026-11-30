@@ -1,4 +1,4 @@
-"""Schemas for versioned surveys, answers and NLP processing."""
+"""Schemas for versioned surveys and answers."""
 
 from datetime import date, datetime
 from typing import Any, Literal
@@ -112,6 +112,24 @@ class SurveyAnswerOut(ORMModel):
     updated_at: datetime
 
 
+class SurveyNLPAnalysisOut(ORMModel):
+    id: str
+    response_id: str
+    answer_id: str
+    status: str
+    model_name: str
+    model_version: str
+    preprocessing_version: str
+    schema_version: str
+    result_jsonb: dict[str, Any] | None
+    error_code: str | None
+    attempt_count: int
+    stale: bool
+    analyzed_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
 class SurveyResponseOut(ORMModel):
     id: str
     school_id: str
@@ -130,23 +148,6 @@ class SurveyResponseOut(ORMModel):
     client_request_id: str | None
     lock_version: int
     answers: list[SurveyAnswerOut] = Field(default_factory=list)
-    created_at: datetime
-    updated_at: datetime
-
-
-class SurveyNLPAnalysisOut(ORMModel):
-    id: str
-    response_id: str
-    answer_id: str
-    status: str
-    model_name: str | None
-    model_version: str | None
-    preprocessing_version: str | None
-    schema_version: str | None
-    result_jsonb: Any | None
-    error_code: str | None
-    attempt_count: int
-    stale: bool
-    analyzed_at: datetime | None
+    analyses: list[SurveyNLPAnalysisOut] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime

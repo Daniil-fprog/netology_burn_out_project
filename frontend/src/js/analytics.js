@@ -9,9 +9,7 @@ class AnalyticsPage {
         this.moodIndexValue = document.querySelector(".mood-index__value");
         this.moodIndexChange = document.querySelector(".mood-index__change");
         this.moodIndexProgressFill = document.querySelector(".mood-index__progress-fill");
-        this.neuralInsightsList = document.querySelector(".neural-insights__list");
         this.chartCanvas = document.getElementById("moodChart");
-        this.neuralInsightsHeader = document.querySelector(".neural-insights__header");
         this.chartInstance = null;
 
         // Устанавливаем даты по умолчанию (последние 7 дней)
@@ -60,17 +58,10 @@ class AnalyticsPage {
             }
             const summaryData = await summaryResponse.json();
 
-            const insightsResponse = await Auth.authenticatedFetch(`${Auth.API_BASE_URL}/analytics/insights?${dateQuery}`);
-            if (!insightsResponse.ok) {
-                throw new Error(`Ошибка загрузки инсайтов: ${insightsResponse.status}`);
-            }
-            const insightsData = await insightsResponse.json();
-
             return {
                 average_mood_index: summaryData.average_mood_index,
                 trend_analysis: summaryData.trend_analysis || {},
                 mood_chart_data: chartData.chart_data,
-                neural_insights: insightsData,
             };
         } catch (error) {
             console.error("Error fetching analytics:", error);
@@ -87,7 +78,6 @@ class AnalyticsPage {
 
         this.renderMoodIndex(data);
         this.renderChart(data.mood_chart_data || data.chart_data || []);
-        this.renderNeuralInsights(data.neural_insights);
     }
 
     renderMoodIndex(data) {
@@ -291,38 +281,6 @@ class AnalyticsPage {
                     duration: 500
                 }
             }
-        });
-    }
-
-    renderNeuralInsights(insightsObj) {
-        if (!this.neuralInsightsList) return;
-
-        // Очищаем список
-        this.neuralInsightsList.innerHTML = "";
-
-        // Получаем массив инсайтов (может быть как объектом, так и массивом для обратной совместимости)
-        let insights = [];
-        if (Array.isArray(insightsObj)) {
-            insights = insightsObj;
-        } else if (insightsObj?.insights) {
-            insights = insightsObj.insights;
-        }
-
-        if (!insights.length) {
-            this.neuralInsightsList.innerHTML = '<p class="neural-insights__text">Недостаточно данных для анализа. Добавьте больше заметок.</p>';
-            return;
-        }
-
-        insights.forEach(text => {
-            const item = document.createElement("div");
-            item.className = "neural-insights__item";
-
-            item.innerHTML = `
-                <div class="neural-insights__marker"></div>
-                <p class="neural-insights__text">${text}</p>
-            `;
-
-            this.neuralInsightsList.appendChild(item);
         });
     }
 

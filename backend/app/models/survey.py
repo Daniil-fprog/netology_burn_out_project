@@ -1,4 +1,4 @@
-"""Versioned wellbeing surveys, responses and NLP results."""
+"""Versioned wellbeing surveys and responses."""
 
 from sqlalchemy import (
     Boolean,
@@ -124,6 +124,9 @@ class SurveyResponseModel(TimestampMixin, Base):
     answers = relationship(
         "SurveyAnswerModel", cascade="all, delete-orphan", lazy="selectin"
     )
+    analyses = relationship(
+        "SurveyNLPAnalysisModel", cascade="all, delete-orphan", lazy="selectin"
+    )
 
 
 class SurveyAnswerModel(TimestampMixin, Base):
@@ -151,30 +154,36 @@ class SurveyAnswerModel(TimestampMixin, Base):
 
 
 class SurveyNLPAnalysisModel(Base):
-    """A non-blocking NLP processing job and its versioned result."""
+    """A versioned sentiment result for one long-text survey answer."""
 
     __tablename__ = "survey_nlp_analyses"
+
     id = Column(String(36), primary_key=True, default=new_uuid)
     response_id = Column(
         String(36),
-        ForeignKey("survey_responses.id", ondelete="RESTRICT"),
+        ForeignKey("survey_responses.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
     answer_id = Column(
-        String(36), ForeignKey("survey_answers.id", ondelete="RESTRICT"), nullable=False
+        String(36),
+        ForeignKey("survey_answers.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
-    status = Column(String(20), nullable=False, default="pending")
-    model_name = Column(String(100))
-    model_version = Column(String(50))
-    preprocessing_version = Column(String(50))
-    schema_version = Column(String(50))
+    status = Column(String(20), nullable=False, default="processing")
+    model_name = Column(String(100), nullable=False)
+    model_version = Column(String(50), nullable=False)
+    preprocessing_version = Column(String(50), nullable=False)
+    schema_version = Column(String(50), nullable=False)
     result_jsonb = Column(JSON)
     error_code = Column(String(80))
-    attempt_count = Column(Integer, nullable=False, default=0)
+    attempt_count = Column(Integer, nullable=False, default=1)
     stale = Column(Boolean, nullable=False, default=False)
     analyzed_at = Column(DateTime(timezone=True))
     created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at = Column(
         DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
     )
+
+    answer = relationship("SurveyAnswerModel")

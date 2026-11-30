@@ -1,7 +1,7 @@
 import csv
 import io
 import json
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
@@ -21,18 +21,11 @@ from app.db.database import get_db
 from app.models.audit import AuditEventModel
 from app.models.survey import (
     SurveyAnswerModel,
-    SurveyNLPAnalysisModel,
     SurveyQuestionModel,
     SurveyResponseModel,
     SurveyTemplateModel,
 )
-from app.models.teacher import TeacherModel
 from app.models.user import UserModel
-from app.models.workload import (
-    DailyWorkLogModel,
-    PlannedWorkItemModel,
-    WorkloadPlanVersionModel,
-)
 from app.schemas.survey import (
     SurveyCorrectionRequest,
     SurveyResponseRequest,
@@ -46,15 +39,12 @@ from app.services.survey_service import (
     validate_answers,
     validate_period,
 )
+from app.services.text_analysis_service import analyze_text_answer
 from app.services.workload_analytic_service import pseudo, safe_cell
-from app.services.workload_service import total
 from app.utils.pagination import paginate
 
 
 router = APIRouter(tags=["Teacher surveys"])
-# MVP 2 FUTURE: response revisions, NLP and ML dataset endpoints are preserved
-# on this router but intentionally not included in app.api.v1.
-future_router = APIRouter(tags=["MVP 2: survey processing"])
 
 
 @router.get("/schools/{school_id}/surveys")
@@ -218,11 +208,14 @@ def create_response(
     db.flush()
     for question, value in values.items():
         answer = SurveyAnswerModel(
-            response_id=item.id, question_id=question.id, value_jsonb=value
+            response_id=item.id,
+            question_id=question.id,
+            value_jsonb=value,
+            question=question,
         )
         db.add(answer)
         db.flush()
-        # MVP 2 FUTURE: enqueue SurveyNLPAnalysisModel for long-text answers.
+        analyze_text_answer(db, item, answer)
     db.commit()
     db.refresh(item)
     return {**response_dict(item, True), "answers_saved": len(values)}
@@ -313,16 +306,19 @@ def correct_response(
     by_q = {a.question_id: a for a in item.answers}
     for q, value in values.items():
         if q.id in by_q:
-            by_q[q.id].value_jsonb = value
+            answer = by_q[q.id]
+            answer.value_jsonb = value
         else:
-            db.add(
-                SurveyAnswerModel(
-                    response_id=item.id, question_id=q.id, value_jsonb=value
-                )
+            answer = SurveyAnswerModel(
+                response_id=item.id,
+                question_id=q.id,
+                value_jsonb=value,
+                question=q,
             )
-    db.query(SurveyNLPAnalysisModel).filter_by(response_id=item.id).update(
-        {"stale": True}
-    )
+            db.add(answer)
+        if q.code in data.answers:
+            db.flush()
+            analyze_text_answer(db, item, answer)
     item.lock_version += 1
     db.commit()
     db.refresh(item)
@@ -489,221 +485,6 @@ def export_surveys(
     )
 
 
-
-
-@future_router.get("/schools/{school_id}/ml/teacher-wellbeing/dataset")
-def ml_dataset(
-    school_id: str,
-    date_from: date,
-    date_to: date,
-    feature_version: str = Query("v1", pattern="^v1$"),
-    db: Session = Depends(get_db),
-    user: UserModel = Depends(get_current_user),
-):
-    """Формирует псевдонимизированный набор признаков для ML; маршрут зарезервирован для MVP 2."""
-
-    require_school_access(db, user.id, school_id, {"head", "group_head"})
-    teachers = db.query(TeacherModel).filter_by(school_id=school_id).all()
-    result = []
-    day = date_from
-    while day <= date_to:
-        cutoff = datetime.combine(
-            day + timedelta(days=1), time.min, tzinfo=timezone.utc
-        )
-        for teacher in teachers:
-            start7, start14, start28 = (
-                day - timedelta(days=6),
-                day - timedelta(days=13),
-                day - timedelta(days=27),
-            )
-            responses = (
-                db.query(SurveyResponseModel)
-                .join(SurveyTemplateModel)
-                .filter(
-                    SurveyResponseModel.teacher_id == teacher.id,
-                    SurveyResponseModel.status == "approved",
-                    SurveyResponseModel.approved_at < cutoff,
-                    SurveyResponseModel.assessment_date >= start28,
-                    SurveyResponseModel.assessment_date <= day,
-                )
-                .all()
-            )
-            values = []
-            for r in responses:
-                values.append((r, {a.question.code: a.value_jsonb for a in r.answers}))
-
-            def mean(code, since):
-                nums = [
-                    a[code]
-                    for r, a in values
-                    if r.assessment_date >= since
-                    and code in a
-                    and isinstance(a[code], (int, float))
-                ]
-                return sum(nums) / len(nums) if nums else None
-
-            actual_logs = (
-                db.query(DailyWorkLogModel)
-                .filter(
-                    DailyWorkLogModel.teacher_id == teacher.id,
-                    DailyWorkLogModel.work_date.between(start7, day),
-                )
-                .all()
-            )
-            actual_totals = [float(total(list(log.entries))) for log in actual_logs]
-            plan_items = (
-                db.query(PlannedWorkItemModel)
-                .join(WorkloadPlanVersionModel)
-                .filter(
-                    WorkloadPlanVersionModel.school_id == school_id,
-                    WorkloadPlanVersionModel.status == "published",
-                    PlannedWorkItemModel.teacher_id == teacher.id,
-                    PlannedWorkItemModel.work_date.between(start7, day),
-                )
-                .order_by(WorkloadPlanVersionModel.version)
-                .all()
-            )
-            latest_plan_by_day = {}
-            for plan_item in plan_items:
-                current = latest_plan_by_day.get(plan_item.work_date)
-                version = plan_item.plan_version.version
-                if current is None or version > current[0]:
-                    latest_plan_by_day[plan_item.work_date] = (version, [])
-                if version == latest_plan_by_day[plan_item.work_date][0]:
-                    latest_plan_by_day[plan_item.work_date][1].append(plan_item)
-            plan_totals = [
-                float(total(items)) for _, items in latest_plan_by_day.values()
-            ]
-            latest_weekly = next(
-                (
-                    a
-                    for r, a in sorted(
-                        values, key=lambda x: x[0].assessment_date, reverse=True
-                    )
-                    if r.cadence == "weekly"
-                ),
-                {},
-            )
-            latest_monthly = next(
-                (
-                    a
-                    for r, a in sorted(
-                        values, key=lambda x: x[0].assessment_date, reverse=True
-                    )
-                    if r.cadence == "monthly"
-                ),
-                {},
-            )
-            result.append(
-                {
-                    "teacher_key": pseudo(teacher.id),
-                    "as_of_date": str(day),
-                    "feature_version": feature_version,
-                    "daily_fatigue_mean_7d": mean("fatigue_score", start7),
-                    "daily_stress_mean_7d": mean("stress_score", start7),
-                    "emotional_exhaustion_mean_14d": mean(
-                        "emotional_exhaustion_today", start14
-                    ),
-                    "recovery_capacity_mean_7d": mean("recovery_capacity", start7),
-                    "survey_response_count_7d": sum(
-                        1 for r, _ in values if r.assessment_date >= start7
-                    ),
-                    "survey_missing_days_7d": None,
-                    "workload_actual_hours_7d": sum(actual_totals)
-                    if actual_totals
-                    else None,
-                    "workload_plan_hours_7d": sum(plan_totals) if plan_totals else None,
-                    "workload_delta_hours_7d": sum(actual_totals) - sum(plan_totals)
-                    if actual_totals and plan_totals
-                    else None,
-                    "weekly_sleep_disruption_latest": latest_weekly.get(
-                        "sleep_disruption"
-                    ),
-                    "monthly_persistent_exhaustion_latest": latest_monthly.get(
-                        "persistent_exhaustion"
-                    ),
-                    "target_label": None,
-                    "target_assessment_date": None,
-                }
-            )
-        day += timedelta(days=1)
-    columns = (
-        list(result[0]) if result else ["teacher_key", "as_of_date", "feature_version"]
-    )
-    output = io.StringIO()
-    writer = csv.DictWriter(output, fieldnames=columns)
-    writer.writeheader()
-    writer.writerows(result)
-    return StreamingResponse(
-        iter([output.getvalue().encode("utf-8-sig")]),
-        media_type="text/csv",
-        headers={
-            "Content-Disposition": f'attachment; filename="teacher_wellbeing_ml_{feature_version}_{date.today():%Y%m%d}.csv"'
-        },
-    )
-
-
-@future_router.post(
-    "/schools/{school_id}/survey-responses/{response_id}/nlp/reprocess", status_code=202
-)
-def reprocess_nlp(
-    school_id: str,
-    response_id: str,
-    db: Session = Depends(get_db),
-    user: UserModel = Depends(get_current_user),
-):
-    """Создаёт повторное NLP-задание для текста согласованного опроса в MVP 2."""
-
-    require_school_access(db, user.id, school_id, {"teacher"})
-    own_teacher = require_own_teacher(db, user.id, school_id)
-    item = get_response(db, school_id, response_id)
-    if item.teacher_id != own_teacher.id:
-        raise HTTPException(status_code=404, detail="Ответ не найден")
-    if not item.consent_given or item.status != "approved":
-        raise HTTPException(
-            status_code=403, detail="Нет согласия в отправленном опросе"
-        )
-    answer = next(
-        (x for x in item.answers if x.question.code == "today_workload_feeling"), None
-    )
-    if not answer:
-        raise HTTPException(status_code=422, detail="Нет текста для NLP")
-    job = SurveyNLPAnalysisModel(
-        response_id=item.id, answer_id=answer.id, status="pending"
-    )
-    db.add(job)
-    db.commit()
-    db.refresh(job)
-    return {"id": job.id, "status": job.status}
-
-
-@future_router.get("/schools/{school_id}/survey-responses/{response_id}/nlp")
-def nlp_results(
-    school_id: str,
-    response_id: str,
-    db: Session = Depends(get_db),
-    user: UserModel = Depends(get_current_user),
-):
-    """Возвращает результаты NLP-обработки ответа; маршрут зарезервирован для MVP 2."""
-
-    require_school_access(db, user.id, school_id, SURVEY_ROLES)
-    item = get_response(db, school_id, response_id)
-    require_teacher_access(db, user.id, school_id, item.teacher_id)
-    return [
-        {
-            "id": x.id,
-            "status": x.status,
-            "model_name": x.model_name,
-            "model_version": x.model_version,
-            "schema_version": x.schema_version,
-            "result": x.result_jsonb,
-            "stale": x.stale,
-            "analyzed_at": x.analyzed_at,
-        }
-        for x in db.query(SurveyNLPAnalysisModel)
-        .filter_by(response_id=response_id)
-        .order_by(SurveyNLPAnalysisModel.created_at.desc())
-    ]
 
 
 # Starlette resolves equal-method routes in declaration order. Static endpoints

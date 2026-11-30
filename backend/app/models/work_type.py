@@ -1,4 +1,4 @@
-"""Configurable directory of planned and actual work types."""
+"""Configurable directory of actual work types."""
 
 from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, Numeric, String, Text
 
@@ -7,7 +7,7 @@ from app.models.base import TimestampMixin, new_uuid
 
 
 class WorkTypeModel(TimestampMixin, Base):
-    """A work category shared by plan items and actual work entries.
+    """A work category used by actual workload entries.
 
     Categories are archived rather than physically deleted so historical
     workload records always keep a valid reference.

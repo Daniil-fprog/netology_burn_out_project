@@ -1,8 +1,5 @@
-from io import BytesIO
 from decimal import Decimal
 from types import SimpleNamespace
-
-from openpyxl import Workbook
 
 from app.models import (
     AuditEventModel,
@@ -14,14 +11,14 @@ from app.models import (
     WorkTypeModel,
 )
 from app.models.survey import (
+    SurveyNLPAnalysisModel,
     SurveyQuestionModel,
     SurveyResponseModel,
     SurveyTemplateModel,
 )
 from app.services.survey_service import seed_surveys, validate_answers
 from app.services.workload_analytic_service import pseudo, safe_cell
-from app.core.workload_import_contract import ACTUAL_HEADERS, NORM_HEADERS, PLAN_HEADERS
-from app.services.workload_service import parse_workbook, total
+from app.services.workload_service import total
 
 
 def test_seed_is_idempotent_and_has_31_questions(db_session):
@@ -49,24 +46,21 @@ def test_analytic_helpers_pseudonymize_and_protect_spreadsheet_cells():
     assert safe_cell(3) == 3
 
 
-def test_realistic_workbook_contract_is_parsed():
-    wb = Workbook(); wb.remove(wb.active)
-    for name, mapping in (("Учителя_нормы", NORM_HEADERS), ("План_дня", PLAN_HEADERS), ("Ежедневный_учет", ACTUAL_HEADERS)):
-        ws = wb.create_sheet(name); ws.append([]); ws.append([]); ws.append([]); ws.append(list(mapping))
-        if name == "Учителя_нормы": ws.append(["T001", "Математика", 24, 18, None, None])
-        elif name == "План_дня": ws.append(["2026-10-19", "T001", "Учебный день", 5, 0, 1, .6, .4, .25, .35, .15, .2])
-        else: ws.append(["2026-10-19", "T001", "Учебный день", 5, 0, 1.06, .69, .39, .25, .35, .15, .2, 5.29, 1.55, "ok"])
-    output = BytesIO(); wb.save(output)
-    parsed = parse_workbook(output.getvalue())
-    assert parsed["errors"] == []
-    assert (len(parsed["norms"]), len(parsed["plans"]), len(parsed["actuals"])) == (1, 1, 0)
-    assert parsed["plans"][0]["planned_lessons_hours"] == Decimal("3.75")
-    assert any("не импортируется" in warning["message"] for warning in parsed["warnings"])
-
-
 def test_survey_response_approve_and_admin_deactivate(
-    client, db_session, test_user, auth_headers
+    client, db_session, test_user, auth_headers, monkeypatch
 ):
+    monkeypatch.setattr(
+        "app.services.text_analysis_service.translate_to_english",
+        lambda text: "I feel calm and productive today",
+    )
+    monkeypatch.setattr(
+        "app.services.text_analysis_service.predict_sentiment",
+        lambda text: {
+            "sentiment_label": "positive",
+            "sentiment_score": 82,
+            "model_confidence": 74,
+        },
+    )
     role = RoleModel(code="teacher", name="teacher")
     school = SchoolModel(name="Школа с опросами")
     db_session.add_all([role, school])
@@ -146,15 +140,41 @@ def test_survey_response_approve_and_admin_deactivate(
     assert create_response.json()["consented_at"] is not None
     assert create_response.json()["approved_at"] is None
     assert create_response.json()["lock_version"] == 1
+    assert create_response.json()["text_analyses"] == [
+        {
+            "id": create_response.json()["text_analyses"][0]["id"],
+            "answer_id": create_response.json()["text_analyses"][0]["answer_id"],
+            "question_code": "today_workload_feeling",
+            "status": "completed",
+            "model_name": "tfidf-logistic-regression",
+            "model_version": "1.0",
+            "schema_version": "sentiment-v1",
+            "result": {
+                "sentiment_label": "positive",
+                "sentiment_score": 82,
+                "model_confidence": 74,
+            },
+            "error_code": None,
+            "analyzed_at": create_response.json()["text_analyses"][0]["analyzed_at"],
+        }
+    ]
     original_updated_at = create_response.json()["updated_at"]
 
-    corrected_answers = {**answers, "fatigue_score": 2}
+    corrected_comment = "Сегодня нагрузка ощущалась спокойнее"
+    corrected_answers = {
+        **answers,
+        "fatigue_score": 2,
+        "today_workload_feeling": corrected_comment,
+    }
     correction_response = client.post(
         f"/api/v1/schools/{school.id}/survey-responses/{response_id}/corrections",
         headers=auth_headers,
         json={
             "description": "Исправлена оценка усталости",
-            "answers": {"fatigue_score": 2},
+            "answers": {
+                "fatigue_score": 2,
+                "today_workload_feeling": corrected_comment,
+            },
         },
     )
     assert correction_response.status_code == 200
@@ -168,8 +188,14 @@ def test_survey_response_approve_and_admin_deactivate(
     ).one()
     assert correction_audit.changes == {
         "description": "Исправлена оценка усталости",
-        "answer_codes": ["fatigue_score"],
+        "answer_codes": ["fatigue_score", "today_workload_feeling"],
     }
+    analyses = db_session.query(SurveyNLPAnalysisModel).filter_by(
+        response_id=response_id
+    ).order_by(SurveyNLPAnalysisModel.created_at).all()
+    assert len(analyses) == 2
+    assert analyses[0].stale is True
+    assert analyses[1].stale is False
 
     # Approve only changes the status; answers were saved atomically during creation.
     approve_response = client.post(

@@ -1,5 +1,5 @@
-from pathlib import Path
 import os
+from pathlib import Path
 
 
 SECRET_KEY = "test_123"
@@ -7,9 +7,15 @@ ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
-SENTIMENT_MODEL_PATH = BASE_DIR / "train_model" / "models" / "sentiment_model.joblib"
-PRIVATE_UPLOAD_DIR = Path(os.getenv("PRIVATE_UPLOAD_DIR", BASE_DIR / "db_store" / "workload_uploads"))
-MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_BYTES", str(10 * 1024 * 1024)))
+SENTIMENT_MODEL_PATH = Path(
+    os.getenv(
+        "SENTIMENT_MODEL_PATH",
+        BASE_DIR / "train_model" / "models" / "sentiment_model.joblib",
+    )
+)
+TRANSLATION_MODEL_NAME = os.getenv(
+    "TRANSLATION_MODEL_NAME", "Helsinki-NLP/opus-mt-ru-en"
+)
 PSEUDONYM_SECRET = os.getenv("PSEUDONYM_SECRET", SECRET_KEY)
 
 DEFAULT_CORS_ALLOWED_ORIGINS = [
