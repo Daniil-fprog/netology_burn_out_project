@@ -28,11 +28,19 @@ def daily_dict(teacher: TeacherModel, actual_log: DailyWorkLogModel) -> dict:
     actual_total = total(actual_entries)
     actual_hours = _hours_by_work_type(actual_entries)
     at_school = sum(
-        (Decimal(entry.duration_hours) for entry in actual_entries if entry.location == "school"),
+        (
+            Decimal(entry.duration_hours)
+            for entry in actual_entries
+            if entry.location == "school"
+        ),
         Decimal("0"),
     )
     at_home = sum(
-        (Decimal(entry.duration_hours) for entry in actual_entries if entry.location == "home"),
+        (
+            Decimal(entry.duration_hours)
+            for entry in actual_entries
+            if entry.location == "home"
+        ),
         Decimal("0"),
     )
 

@@ -31,9 +31,24 @@ def seed_work_types(db: Session) -> None:
     work_types = (
         (WorkTypeCode.LESSONS, "Проведение уроков", "teaching", Decimal("0.1000")),
         (WorkTypeCode.SUBSTITUTIONS, "Замены", "teaching", Decimal("0.1000")),
-        (WorkTypeCode.PREPARATION, "Подготовка к уроку", "teaching_support", Decimal("0.1500")),
-        (WorkTypeCode.GRADING, "Проверка работ", "teaching_support", Decimal("0.1000")),
-        (WorkTypeCode.DOCUMENTATION, "Документация", "administrative", Decimal("0.0500")),
+        (
+            WorkTypeCode.PREPARATION,
+            "Подготовка к уроку",
+            "teaching_support",
+            Decimal("0.1500"),
+        ),
+        (
+            WorkTypeCode.GRADING,
+            "Проверка работ",
+            "teaching_support",
+            Decimal("0.1000"),
+        ),
+        (
+            WorkTypeCode.DOCUMENTATION,
+            "Документация",
+            "administrative",
+            Decimal("0.0500"),
+        ),
         (
             WorkTypeCode.PARENT_COMMUNICATION,
             "Общение с родителями",
