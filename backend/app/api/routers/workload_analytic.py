@@ -118,6 +118,8 @@ def workload_and_wellbeing(
     """Объединяет по датам фактическую нагрузку и опросы преподавателя."""
 
     require_school_access(db, user.id, school_id, SURVEY_ROLES)
+    if date_from > date_to:
+        raise HTTPException(status_code=422, detail="date_from позже date_to")
     require_teacher_access(db, user.id, school_id, teacher_id)
     get_teacher_in_school(db, school_id, teacher_id)
     actual_logs = (

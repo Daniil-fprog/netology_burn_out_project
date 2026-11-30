@@ -1,13 +1,17 @@
-"""Queue long-text survey answers and persist sentiment results."""
+"""Redis queue integration for long-text survey sentiment analysis."""
 
 import logging
-from concurrent.futures import Future, ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.config import NLP_QUEUE_WORKERS
+from app.core.config import (
+    NLP_PROCESSING_TIMEOUT_SECONDS,
+    NLP_QUEUE_NAME,
+    REDIS_URL,
+)
+from app.db.database import engine
 from app.models import SurveyAnswerModel, SurveyNLPAnalysisModel, SurveyResponseModel
 from app.services.sentiment_service import (
     MODEL_NAME,
@@ -20,10 +24,6 @@ from app.services.translation_service import translate_to_english
 
 SCHEMA_VERSION = "sentiment-v1"
 logger = logging.getLogger(__name__)
-_analysis_executor = ThreadPoolExecutor(
-    max_workers=NLP_QUEUE_WORKERS,
-    thread_name_prefix="survey-nlp",
-)
 
 
 def create_text_analysis_task(
@@ -51,32 +51,50 @@ def create_text_analysis_task(
         model_version=MODEL_VERSION,
         preprocessing_version=PREPROCESSING_VERSION,
         schema_version=SCHEMA_VERSION,
-        attempt_count=1,
+        attempt_count=0,
     )
     db.add(analysis)
     db.flush()
     return analysis
 
 
-def process_text_analysis_task(analysis_id: str, bind: Engine) -> None:
+def process_text_analysis_task(
+    analysis_id: str,
+    bind: Engine | None = None,
+) -> None:
     """Обрабатывает задачу NLP и сохраняет её статус и эмоциональную оценку."""
 
-    worker_session = sessionmaker(bind=bind, expire_on_commit=False)
+    worker_session = sessionmaker(bind=bind or engine, expire_on_commit=False)
     db = worker_session()
     try:
-        analysis = db.get(SurveyNLPAnalysisModel, analysis_id)
-        if analysis is None or analysis.stale or analysis.status != "pending":
+        claimed_at = datetime.now(timezone.utc)
+        claimed = (
+            db.query(SurveyNLPAnalysisModel)
+            .filter(
+                SurveyNLPAnalysisModel.id == analysis_id,
+                SurveyNLPAnalysisModel.status == "pending",
+                SurveyNLPAnalysisModel.stale.is_(False),
+            )
+            .update(
+                {
+                    "status": "processing",
+                    "attempt_count": SurveyNLPAnalysisModel.attempt_count + 1,
+                    "updated_at": claimed_at,
+                },
+                synchronize_session=False,
+            )
+        )
+        db.commit()
+        if claimed != 1:
             return
 
+        analysis = db.get(SurveyNLPAnalysisModel, analysis_id)
         text = analysis.answer.value_jsonb
         if not isinstance(text, str) or not text.strip():
             analysis.status = "failed"
             analysis.error_code = "EmptyText"
             db.commit()
             return
-
-        analysis.status = "processing"
-        db.commit()
 
         translated = translate_to_english(text)
         result = predict_sentiment(translated)
@@ -100,41 +118,69 @@ def process_text_analysis_task(analysis_id: str, bind: Engine) -> None:
         db.close()
 
 
-def _log_task_failure(future: Future) -> None:
-    """Записывает в журнал необработанную ошибку фонового worker-потока."""
+def get_redis_client():
+    """Создаёт клиент Redis для очереди фонового NLP-анализа."""
 
-    exception = future.exception()
-    if exception is not None:
-        logger.error(
-            "Unhandled survey NLP queue error: %s",
-            exception,
-            exc_info=(type(exception), exception, exception.__traceback__),
+    from redis import Redis
+
+    return Redis.from_url(REDIS_URL, decode_responses=True)
+
+
+def enqueue_text_analysis(analysis_id: str) -> bool:
+    """Добавляет ID сохранённой NLP-задачи в очередь Redis."""
+
+    try:
+        redis_client = get_redis_client()
+        queued = redis_client.eval(
+            """
+            if redis.call('SADD', KEYS[1], ARGV[1]) == 1 then
+                redis.call('RPUSH', KEYS[2], ARGV[1])
+                return 1
+            end
+            return 0
+            """,
+            2,
+            f"{NLP_QUEUE_NAME}:queued",
+            NLP_QUEUE_NAME,
+            analysis_id,
         )
-
-
-def enqueue_text_analysis(analysis_id: str, bind: Engine) -> None:
-    """Добавляет сохранённую NLP-задачу во внутреннюю фоновую очередь."""
-
-    future = _analysis_executor.submit(process_text_analysis_task, analysis_id, bind)
-    future.add_done_callback(_log_task_failure)
+    except Exception:
+        logger.exception(
+            "Не удалось добавить NLP-задачу %s в Redis; она останется pending",
+            analysis_id,
+        )
+        return False
+    return bool(queued)
 
 
 def resume_text_analysis_queue(db: Session) -> int:
     """Возвращает незавершённые актуальные NLP-задачи в очередь после перезапуска."""
 
-    analyses = (
+    processing_deadline = datetime.now(timezone.utc) - timedelta(
+        seconds=NLP_PROCESSING_TIMEOUT_SECONDS
+    )
+    pending = (
         db.query(SurveyNLPAnalysisModel)
         .filter(
-            SurveyNLPAnalysisModel.status.in_(["pending", "processing"]),
+            SurveyNLPAnalysisModel.status == "pending",
             SurveyNLPAnalysisModel.stale.is_(False),
         )
         .all()
     )
-    for analysis in analyses:
+    expired = (
+        db.query(SurveyNLPAnalysisModel)
+        .filter(
+            SurveyNLPAnalysisModel.status == "processing",
+            SurveyNLPAnalysisModel.stale.is_(False),
+            SurveyNLPAnalysisModel.updated_at < processing_deadline,
+        )
+        .all()
+    )
+    for analysis in expired:
         analysis.status = "pending"
     db.commit()
 
-    bind = db.get_bind()
+    analyses = [*pending, *expired]
     for analysis in analyses:
-        enqueue_text_analysis(analysis.id, bind)
+        enqueue_text_analysis(analysis.id)
     return len(analyses)

@@ -139,7 +139,6 @@ ID и токены коллекция сохраняет автоматичес�
   "entries": [
     {
       "duration_hours": 2.5,
-      "unit": "clock_hour",
       "work_type_id": "{{work_type_id}}",
       "location": "school",
       "comment": "Проведение занятий"

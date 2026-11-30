@@ -371,7 +371,7 @@
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"teacher_id\": \"{{teacher_id}}\",\n  \"work_date\": \"{{test_date}}\",\n  \"day_type\": \"Учебный день\",\n  \"status\": \"draft\",\n  \"comment\": \"Запись из Postman\",\n  \"entries\": [\n    {\n      \"duration_hours\": 2.5,\n      \"unit\": \"clock_hour\",\n      \"work_type_id\": \"{{work_type_id}}\",\n      \"location\": \"school\",\n      \"comment\": \"Тестовая работа\"\n    }\n  ]\n}",
+              "raw": "{\n  \"teacher_id\": \"{{teacher_id}}\",\n  \"work_date\": \"{{test_date}}\",\n  \"day_type\": \"Учебный день\",\n  \"status\": \"draft\",\n  \"comment\": \"Запись из Postman\",\n  \"entries\": [\n    {\n      \"duration_hours\": 2.5,\n      \"work_type_id\": \"{{work_type_id}}\",\n      \"location\": \"school\",\n      \"comment\": \"Тестовая работа\"\n    }\n  ]\n}",
               "options": { "raw": { "language": "json" } }
             },
             "url": { "raw": "{{base_url}}/api/v1/schools/{{school_id}}/workload/daily", "host": ["{{base_url}}"], "path": ["api", "v1", "schools", "{{school_id}}", "workload", "daily"] }

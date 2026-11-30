@@ -18,7 +18,7 @@ MANAGER_ROLES = frozenset(
         RoleCode.SYSTEM_ADMIN,
     }
 )
-PLAN_MANAGER_ROLES = frozenset(
+TEACHER_DIRECTORY_ROLES = frozenset(
     {
         RoleCode.DIRECTOR,
         RoleCode.HEAD,

@@ -18,6 +18,8 @@ from app.models.survey import (
     SurveyTemplateModel,
 )
 from app.services.survey_service import seed_surveys, validate_answers
+from app.services import text_analysis_service
+from app.services.text_analysis_service import process_text_analysis_task
 from app.services.workload_analytic_service import pseudo, safe_cell
 from app.services.workload_service import total
 
@@ -47,9 +49,41 @@ def test_analytic_helpers_pseudonymize_and_protect_spreadsheet_cells():
     assert safe_cell(3) == 3
 
 
+def test_text_analysis_task_is_enqueued_in_redis(monkeypatch):
+    calls = []
+
+    class FakeRedis:
+        def eval(self, script, key_count, queued_set, queue_name, analysis_id):
+            calls.append(
+                {
+                    "script": script,
+                    "key_count": key_count,
+                    "queued_set": queued_set,
+                    "queue_name": queue_name,
+                    "analysis_id": analysis_id,
+                }
+            )
+            return 1
+
+    monkeypatch.setattr(text_analysis_service, "NLP_QUEUE_NAME", "survey-nlp")
+    monkeypatch.setattr(text_analysis_service, "get_redis_client", FakeRedis)
+
+    assert text_analysis_service.enqueue_text_analysis("analysis-1") is True
+    assert calls[0]["queued_set"] == "survey-nlp:queued"
+    assert calls[0]["queue_name"] == "survey-nlp"
+    assert calls[0]["analysis_id"] == "analysis-1"
+
+
 def test_survey_response_approve_and_admin_deactivate(
     client, db_session, test_user, auth_headers, monkeypatch
 ):
+    monkeypatch.setattr(
+        "app.api.routers.surveys.enqueue_text_analysis",
+        lambda analysis_id: process_text_analysis_task(
+            analysis_id,
+            db_session.get_bind(),
+        ),
+    )
     monkeypatch.setattr(
         "app.services.text_analysis_service.translate_to_english",
         lambda text: "I feel calm and productive today",
@@ -163,6 +197,13 @@ def test_survey_response_approve_and_admin_deactivate(
     assert stored_analysis.analyzed_at is not None
     original_updated_at = create_response.json()["updated_at"]
 
+    reversed_response_period = client.get(
+        f"/api/v1/schools/{school.id}/survey-responses",
+        headers=auth_headers,
+        params={"date_from": "2026-11-19", "date_to": "2026-11-18"},
+    )
+    assert reversed_response_period.status_code == 422
+
     corrected_comment = "Сегодня нагрузка ощущалась спокойнее"
     corrected_answers = {
         **answers,
@@ -249,6 +290,13 @@ def test_survey_response_approve_and_admin_deactivate(
     db_session.add(UserRoleModel(user_id=test_user.id, role_id=admin_role.id))
     db_session.commit()
 
+    reversed_export_period = client.get(
+        f"/api/v1/schools/{school.id}/surveys/exports",
+        headers=auth_headers,
+        params={"date_from": "2026-11-19", "date_to": "2026-11-18"},
+    )
+    assert reversed_export_period.status_code == 422
+
     deactivate_response = client.post(
         f"/api/v1/schools/{school.id}/survey-responses/{response_id}/approve",
         headers=auth_headers,
@@ -256,6 +304,19 @@ def test_survey_response_approve_and_admin_deactivate(
     )
     assert deactivate_response.status_code == 200
     assert deactivate_response.json()["status"] == "deactivated"
+
+    correction_after_deactivation = client.post(
+        f"/api/v1/schools/{school.id}/survey-responses/{response_id}/corrections",
+        headers=auth_headers,
+        json={
+            "description": "Попытка изменить деактивированный опрос",
+            "answers": {"fatigue_score": 3},
+        },
+    )
+    assert correction_after_deactivation.status_code == 409
+    assert correction_after_deactivation.json()["detail"] == (
+        "Исправлять можно только черновик опроса"
+    )
 
     stored = db_session.query(SurveyResponseModel).filter_by(id=response_id).one()
     assert stored.status == "deactivated"
@@ -307,11 +368,18 @@ def test_daily_workload_returns_one_date_or_period_report(
                     "duration_hours": 3,
                     "work_type_id": work_type.id,
                     "location": "school",
+                    "comment": "Проведены уроки",
                 }
             ],
         },
     )
     assert create_response.status_code == 201
+    created_entry = create_response.json()["actual"]["entries"][0]
+    assert created_entry["id"]
+    assert created_entry["work_type_id"] == work_type.id
+    assert created_entry["duration_hours"] == 3.0
+    assert created_entry["location"] == "school"
+    assert created_entry["comment"] == "Проведены уроки"
 
     one_day = client.get(
         f"/api/v1/schools/{school.id}/workload/daily",
@@ -329,6 +397,7 @@ def test_daily_workload_returns_one_date_or_period_report(
         "completed_days": 1,
     }
     assert len(report["items"]) == 1
+    assert report["items"][0]["actual"]["entries"] == [created_entry]
 
     reversed_period = client.get(
         f"/api/v1/schools/{school.id}/workload/daily",
@@ -336,3 +405,10 @@ def test_daily_workload_returns_one_date_or_period_report(
         params={"date_from": "2026-11-22", "date_to": "2026-11-21"},
     )
     assert reversed_period.status_code == 422
+
+    reversed_analytics_period = client.get(
+        f"/api/v1/schools/{school.id}/teachers/{teacher.id}/workload-and-wellbeing",
+        headers=auth_headers,
+        params={"date_from": "2026-11-22", "date_to": "2026-11-21"},
+    )
+    assert reversed_analytics_period.status_code == 422

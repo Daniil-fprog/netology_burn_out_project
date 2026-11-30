@@ -59,6 +59,16 @@ def daily_dict(teacher: TeacherModel, actual_log: DailyWorkLogModel) -> dict:
             "status": actual_log.status,
             "total_hours": num(actual_total),
             "total_complete": actual_log.status == "completed",
+            "entries": [
+                {
+                    "id": entry.id,
+                    "work_type_id": entry.work_type_id,
+                    "duration_hours": num(entry.duration_hours),
+                    "location": entry.location,
+                    "comment": entry.comment,
+                }
+                for entry in actual_entries
+            ],
             **{
                 f"actual_{code.value}_hours": num(
                     actual_hours.get(code.value, Decimal("0"))

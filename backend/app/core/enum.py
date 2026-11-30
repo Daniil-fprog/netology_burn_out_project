@@ -9,11 +9,6 @@ class RoleCode(str, Enum):
     SYSTEM_ADMIN = "system_admin"
 
 
-class WorkUnit(str, Enum):
-    TEACHING_HOUR = "teaching_hour"
-    CLOCK_HOUR = "clock_hour"
-
-
 class WorkLocation(str, Enum):
     SCHOOL = "school"
     HOME = "home"

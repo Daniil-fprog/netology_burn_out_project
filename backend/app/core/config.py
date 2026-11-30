@@ -16,7 +16,12 @@ SENTIMENT_MODEL_PATH = Path(
 TRANSLATION_MODEL_NAME = os.getenv(
     "TRANSLATION_MODEL_NAME", "Helsinki-NLP/opus-mt-ru-en"
 )
-NLP_QUEUE_WORKERS = max(1, int(os.getenv("NLP_QUEUE_WORKERS", "1")))
+REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+NLP_QUEUE_NAME = os.getenv("NLP_QUEUE_NAME", "survey-nlp")
+NLP_PROCESSING_TIMEOUT_SECONDS = max(
+    60,
+    int(os.getenv("NLP_PROCESSING_TIMEOUT_SECONDS", "1800")),
+)
 PSEUDONYM_SECRET = os.getenv("PSEUDONYM_SECRET", SECRET_KEY)
 
 DEFAULT_CORS_ALLOWED_ORIGINS = [

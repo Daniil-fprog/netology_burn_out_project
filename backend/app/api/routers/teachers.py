@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.core.access import (
-    PLAN_MANAGER_ROLES,
+    TEACHER_DIRECTORY_ROLES,
     get_teacher_id_filter,
     require_school_access,
 )
@@ -95,7 +95,12 @@ def list_teachers(
 ):
     """Возвращает преподавателей доступной школы с фильтром по предмету и пагинацией."""
 
-    require_school_access(db, user.id, school_id, PLAN_MANAGER_ROLES | {"teacher"})
+    require_school_access(
+        db,
+        user.id,
+        school_id,
+        TEACHER_DIRECTORY_ROLES | {"teacher"},
+    )
 
     query = db.query(TeacherModel).filter_by(school_id=school_id)
     own_teacher_id = get_teacher_id_filter(db, user.id, school_id)

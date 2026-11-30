@@ -223,9 +223,8 @@ def create_response(
         if analysis is not None:
             analysis_ids.append(analysis.id)
     db.commit()
-    bind = db.get_bind()
     for analysis_id in analysis_ids:
-        enqueue_text_analysis(analysis_id, bind)
+        enqueue_text_analysis(analysis_id)
     db.refresh(item)
     return {**response_dict(item, True), "answers_saved": len(values)}
 
@@ -291,8 +290,11 @@ def correct_response(
     item = get_response(db, school_id, response_id)
     if item.teacher_id != own_teacher.id:
         raise HTTPException(status_code=404, detail="Ответ не найден")
-    if item.status == "approved":
-        raise HTTPException(status_code=409, detail="Нельзя исправлять approved опрос")
+    if item.status != "draft":
+        raise HTTPException(
+            status_code=409,
+            detail="Исправлять можно только черновик опроса",
+        )
     questions = (
         db.query(SurveyQuestionModel).filter_by(template_id=item.template_id).all()
     )
@@ -333,9 +335,8 @@ def correct_response(
                 analysis_ids.append(analysis.id)
     item.lock_version += 1
     db.commit()
-    bind = db.get_bind()
     for analysis_id in analysis_ids:
-        enqueue_text_analysis(analysis_id, bind)
+        enqueue_text_analysis(analysis_id)
     db.refresh(item)
     return response_dict(item, True)
 
@@ -356,6 +357,8 @@ def responses(
     """Возвращает доступные ответы с фильтрами по педагогу, опросу, статусу и датам."""
 
     require_school_access(db, user.id, school_id, SURVEY_ROLES)
+    if date_from is not None and date_to is not None and date_from > date_to:
+        raise HTTPException(status_code=422, detail="date_from позже date_to")
     q = db.query(SurveyResponseModel).filter_by(school_id=school_id)
     own_teacher_id = get_teacher_id_filter(db, user.id, school_id)
     teacher_id = own_teacher_id or teacher_id
@@ -408,6 +411,8 @@ def export_surveys(
     """Выгружает псевдонимизированные ответы и встроенное согласие в JSON, CSV или XLSX."""
 
     require_school_access(db, user.id, school_id, {"head", "group_head"})
+    if date_from is not None and date_to is not None and date_from > date_to:
+        raise HTTPException(status_code=422, detail="date_from позже date_to")
     q = db.query(SurveyResponseModel).filter_by(school_id=school_id, status="approved")
     if date_from:
         q = q.filter(SurveyResponseModel.assessment_date >= date_from)

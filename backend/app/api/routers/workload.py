@@ -291,4 +291,6 @@ def daily_rows(
     if not comments:
         for row in rows:
             row["actual"].pop("comment", None)
+            for entry in row["actual"]["entries"]:
+                entry.pop("comment", None)
     return rows

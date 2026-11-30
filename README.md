@@ -22,6 +22,7 @@
 
 - Backend: Python 3.12, FastAPI, Pydantic, SQLAlchemy, Alembic;
 - NLP/ML: Transformers, PyTorch, scikit-learn, TF-IDF + Logistic Regression;
+- Фоновые задачи: Redis и отдельный NLP worker;
 - База данных: SQLite по умолчанию, PostgreSQL через `DATABASE_URL`;
 - Frontend: HTML, CSS, JavaScript, Nginx;
 - Тестирование: pytest, HTTPX;
@@ -36,6 +37,7 @@ docker compose up --build
 
 - frontend: <http://localhost:8080>;
 - backend: <http://localhost:8000>;
+- Redis используется внутри Docker-сети для очереди NLP-задач;
 - Swagger UI: <http://localhost:8000/docs>;
 - health check: <http://localhost:8000/health>.
 

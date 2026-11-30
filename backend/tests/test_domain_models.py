@@ -6,7 +6,7 @@ from decimal import Decimal
 import pytest
 from pydantic import ValidationError
 
-from app.core.enum import DayType, RoleCode, WorkLocation, WorkUnit
+from app.core.enum import DayType, RoleCode, WorkLocation
 from app.db.database import Base
 from app.schemas.work_type import WorkTypeCreate
 from app.schemas.survey import SurveyResponseRequest
@@ -60,12 +60,14 @@ def test_work_type_has_no_persistence_unit_fields():
 def test_daily_actual_total_cannot_exceed_24_hours():
     entries = [
         ActualWorkEntryCreate(
-            work_type_id="work-type-id", duration=Decimal("20"),
-            unit=WorkUnit.CLOCK_HOUR, location=WorkLocation.SCHOOL,
+            work_type_id="work-type-id",
+            duration_hours=Decimal("20"),
+            location=WorkLocation.SCHOOL,
         ),
         ActualWorkEntryCreate(
-            work_type_id="work-type-id", duration=Decimal("5"),
-            unit=WorkUnit.CLOCK_HOUR, location=WorkLocation.HOME,
+            work_type_id="work-type-id",
+            duration_hours=Decimal("5"),
+            location=WorkLocation.HOME,
         ),
     ]
     with pytest.raises(ValidationError):
@@ -75,24 +77,21 @@ def test_daily_actual_total_cannot_exceed_24_hours():
         )
 
 
-def test_daily_actual_accepts_explicit_mixed_units():
-    log = DailyWorkLogCreate(
-        teacher_id="teacher-id",
-        work_date=date(2026, 11, 6),
-        day_type=DayType.SCHOOL_DAY,
-        entries=[
-            ActualWorkEntryCreate(
-                work_type_id="lessons", duration=Decimal("8"),
-                unit=WorkUnit.TEACHING_HOUR, location=WorkLocation.SCHOOL,
-            ),
-            ActualWorkEntryCreate(
-                work_type_id="preparation", duration=Decimal("2"),
-                unit=WorkUnit.CLOCK_HOUR, location=WorkLocation.HOME,
-            ),
-        ],
+def test_daily_actual_accepts_only_clock_duration_hours():
+    entry = ActualWorkEntryCreate(
+        work_type_id="lessons",
+        duration_hours=Decimal("2.5"),
+        location=WorkLocation.SCHOOL,
     )
-    assert [entry.duration_hours for entry in log.entries] == [Decimal("6.00"), Decimal("2")]
-    assert all("unit" not in entry.model_dump() for entry in log.entries)
+    assert entry.duration_hours == Decimal("2.5")
+
+    with pytest.raises(ValidationError):
+        ActualWorkEntryCreate(
+            work_type_id="lessons",
+            duration=Decimal("2"),
+            unit="teaching_hour",
+            location=WorkLocation.SCHOOL,
+        )
 
 
 def test_survey_creation_requires_embedded_consent():
