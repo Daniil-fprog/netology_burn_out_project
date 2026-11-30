@@ -1,28 +1,20 @@
 from datetime import timedelta
 from decimal import Decimal
 
+from app.core.enum import WorkTypeCode
 from app.models.teacher import TeacherModel
 from app.models.workload import ActualWorkEntryModel, DailyWorkLogModel
 
 
-WORK_TYPE_CODES = (
-    "lessons",
-    "substitutions",
-    "preparation",
-    "grading",
-    "documentation",
-    "parent_communication",
-    "class_management",
-    "meetings_methodology",
-    "other",
-)
-
-
 def total(entries: list[ActualWorkEntryModel]) -> Decimal:
+    """Суммирует длительность всех фактических работ в часах."""
+
     return sum((Decimal(entry.duration_hours) for entry in entries), Decimal("0"))
 
 
 def _hours_by_work_type(entries: list) -> dict[str, Decimal]:
+    """Группирует фактические часы по коду вида работы."""
+
     result: dict[str, Decimal] = {}
     for entry in entries:
         code = entry.work_type.code
@@ -31,7 +23,7 @@ def _hours_by_work_type(entries: list) -> dict[str, Decimal]:
 
 
 def daily_dict(teacher: TeacherModel, actual_log: DailyWorkLogModel) -> dict:
-    """Serialize one actual workload day using MVP tables only."""
+    """Формирует API-представление дневного журнала фактической нагрузки."""
     actual_entries = list(actual_log.entries)
     actual_total = total(actual_entries)
     actual_hours = _hours_by_work_type(actual_entries)
@@ -45,6 +37,8 @@ def daily_dict(teacher: TeacherModel, actual_log: DailyWorkLogModel) -> dict:
     )
 
     def num(value):
+        """Преобразует числовое значение в float, сохраняя отсутствие значения."""
+
         return float(value) if value is not None else None
 
     return {
@@ -58,8 +52,10 @@ def daily_dict(teacher: TeacherModel, actual_log: DailyWorkLogModel) -> dict:
             "total_hours": num(actual_total),
             "total_complete": actual_log.status == "completed",
             **{
-                f"actual_{code}_hours": num(actual_hours.get(code, Decimal("0")))
-                for code in WORK_TYPE_CODES
+                f"actual_{code.value}_hours": num(
+                    actual_hours.get(code.value, Decimal("0"))
+                )
+                for code in WorkTypeCode
             },
             "at_school_hours": num(at_school),
             "at_home_hours": num(at_home),

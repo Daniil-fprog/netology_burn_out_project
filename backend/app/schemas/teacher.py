@@ -14,13 +14,6 @@ class TeacherCreate(BaseModel):
     subject: str = Field(min_length=1, max_length=150)
 
 
-class TeacherUpdate(BaseModel):
-    user_id: int | None = None
-    full_name: str | None = Field(default=None, max_length=255)
-    subject: str | None = Field(default=None, min_length=1, max_length=150)
-    is_active: bool | None = None
-
-
 class TeacherOut(ORMModel):
     id: str
     school_id: str

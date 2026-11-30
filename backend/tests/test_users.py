@@ -249,17 +249,15 @@ class TestGetUserById:
 
         assert response.status_code == 200
         data = response.json()
-        assert isinstance(data, list)
-        assert len(data) > 0
+        assert data["id"] == user.id
+        assert data["login"] == "otheruser"
 
     def test_get_user_by_id_not_found(self, client, admin_headers):
         """Получение несуществующего пользователя по ID."""
         response = client.get("/api/v1/users/999999", headers=admin_headers)
 
-        assert response.status_code == 200
-        data = response.json()
-        assert isinstance(data, list)
-        assert len(data) == 0
+        assert response.status_code == 404
+        assert response.json()["detail"] == "Пользователь не найден"
 
     def test_get_user_by_id_unauthorized(self, client):
         """Получение пользователя без авторизации."""

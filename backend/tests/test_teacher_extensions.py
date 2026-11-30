@@ -1,5 +1,6 @@
 from decimal import Decimal
 from types import SimpleNamespace
+import time
 
 from app.models import (
     AuditEventModel,
@@ -140,24 +141,26 @@ def test_survey_response_approve_and_admin_deactivate(
     assert create_response.json()["consented_at"] is not None
     assert create_response.json()["approved_at"] is None
     assert create_response.json()["lock_version"] == 1
-    assert create_response.json()["text_analyses"] == [
-        {
-            "id": create_response.json()["text_analyses"][0]["id"],
-            "answer_id": create_response.json()["text_analyses"][0]["answer_id"],
-            "question_code": "today_workload_feeling",
-            "status": "completed",
-            "model_name": "tfidf-logistic-regression",
-            "model_version": "1.0",
-            "schema_version": "sentiment-v1",
-            "result": {
-                "sentiment_label": "positive",
-                "sentiment_score": 82,
-                "model_confidence": 74,
-            },
-            "error_code": None,
-            "analyzed_at": create_response.json()["text_analyses"][0]["analyzed_at"],
-        }
-    ]
+    queued_analysis = create_response.json()["text_analyses"][0]
+    assert queued_analysis["question_code"] == "today_workload_feeling"
+    assert queued_analysis["status"] in {"pending", "processing", "completed"}
+
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        db_session.expire_all()
+        stored_analysis = db_session.get(
+            SurveyNLPAnalysisModel, queued_analysis["id"]
+        )
+        if stored_analysis.status == "completed":
+            break
+        time.sleep(0.01)
+    assert stored_analysis.status == "completed"
+    assert stored_analysis.result_jsonb == {
+        "sentiment_label": "positive",
+        "sentiment_score": 82,
+        "model_confidence": 74,
+    }
+    assert stored_analysis.analyzed_at is not None
     original_updated_at = create_response.json()["updated_at"]
 
     corrected_comment = "Сегодня нагрузка ощущалась спокойнее"
@@ -182,6 +185,19 @@ def test_survey_response_approve_and_admin_deactivate(
     assert corrected["answers"] == corrected_answers
     assert corrected["lock_version"] == 2
     assert corrected["updated_at"] != original_updated_at
+
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        db_session.expire_all()
+        current_analysis = (
+            db_session.query(SurveyNLPAnalysisModel)
+            .filter_by(response_id=response_id, stale=False)
+            .one()
+        )
+        if current_analysis.status == "completed":
+            break
+        time.sleep(0.01)
+    assert current_analysis.status == "completed"
 
     correction_audit = db_session.query(AuditEventModel).filter_by(
         entity_type="survey_response", entity_id=response_id, action="correct"

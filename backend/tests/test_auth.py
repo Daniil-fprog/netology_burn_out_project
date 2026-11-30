@@ -86,6 +86,28 @@ class TestLogin:
         assert response.status_code == 401
         assert response.json()["detail"] == "Неверный логин или пароль"
 
+    def test_login_rejects_inactive_user(self, client):
+        """Деактивированная учётная запись не получает токен."""
+        user = UserModel(
+            name="Деактивированный пользователь",
+            login="inactive-login",
+            password_hash=hash_password("testpass123"),
+            is_active=False,
+        )
+        db = TestingSessionLocal()
+        db.add(user)
+        db.commit()
+        db.close()
+
+        response = client.post(
+            "/api/v1/users/login",
+            json={"login": "inactive-login", "password": "testpass123"},
+        )
+
+        assert response.status_code == 401
+        assert response.json()["detail"] == "Неверный логин или пароль"
+        assert "access_token" not in response.json()
+
     def test_login_empty_body(self, client):
         """Вход с пустым телом запроса."""
         response = client.post("/api/v1/users/login", json={})

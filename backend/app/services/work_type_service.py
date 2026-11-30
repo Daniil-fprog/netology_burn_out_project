@@ -10,6 +10,8 @@ from app.schemas.work_type import WorkTypeCreate, WorkTypeUpdate
 
 
 def list_work_types(db: Session, *, include_archived: bool = False) -> list[WorkTypeModel]:
+    """Возвращает справочник видов работ с необязательным включением архивных."""
+
     query = db.query(WorkTypeModel)
     
     if not include_archived:
@@ -19,6 +21,8 @@ def list_work_types(db: Session, *, include_archived: bool = False) -> list[Work
 
 
 def create_work_type(db: Session, data: WorkTypeCreate, actor_id: int) -> WorkTypeModel:
+    """Создаёт уникальный вид работы и фиксирует действие в аудите."""
+
     if db.query(WorkTypeModel).filter_by(code=data.code).first():
         raise HTTPException(status_code=409, detail="Тип работы с таким кодом уже существует")
 
@@ -34,6 +38,8 @@ def create_work_type(db: Session, data: WorkTypeCreate, actor_id: int) -> WorkTy
 
 
 def update_work_type(db: Session, work_type_id: str, data: WorkTypeUpdate, actor_id: int) -> WorkTypeModel:
+    """Изменяет существующий вид работы и сохраняет старые и новые значения в аудите."""
+
     item = db.query(WorkTypeModel).filter_by(id=work_type_id).first()
     
     if item is None:
@@ -53,6 +59,8 @@ def update_work_type(db: Session, work_type_id: str, data: WorkTypeUpdate, actor
 
 
 def archive_work_type(db: Session, work_type_id: str, actor_id: int) -> WorkTypeModel:
+    """Архивирует вид работы без физического удаления и записывает событие аудита."""
+
     item = db.query(WorkTypeModel).filter_by(id=work_type_id).first()
     if item is None:
         raise HTTPException(status_code=404, detail="Тип работы не найден")

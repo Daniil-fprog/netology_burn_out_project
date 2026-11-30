@@ -13,11 +13,6 @@ class AccessCreate(BaseModel):
     role: RoleCode
 
 
-class UserSchoolAssignmentCreate(BaseModel):
-    user_id: int
-    school_id: str
-
-
 class UserSchoolAssignmentOut(ORMModel):
     id: str
     user_id: int

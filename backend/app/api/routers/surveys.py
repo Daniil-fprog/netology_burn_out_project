@@ -39,7 +39,10 @@ from app.services.survey_service import (
     validate_answers,
     validate_period,
 )
-from app.services.text_analysis_service import analyze_text_answer
+from app.services.text_analysis_service import (
+    create_text_analysis_task,
+    enqueue_text_analysis,
+)
 from app.services.workload_analytic_service import pseudo, safe_cell
 from app.utils.pagination import paginate
 
@@ -206,6 +209,7 @@ def create_response(
     )
     db.add(item)
     db.flush()
+    analysis_ids = []
     for question, value in values.items():
         answer = SurveyAnswerModel(
             response_id=item.id,
@@ -215,8 +219,13 @@ def create_response(
         )
         db.add(answer)
         db.flush()
-        analyze_text_answer(db, item, answer)
+        analysis = create_text_analysis_task(db, item, answer)
+        if analysis is not None:
+            analysis_ids.append(analysis.id)
     db.commit()
+    bind = db.get_bind()
+    for analysis_id in analysis_ids:
+        enqueue_text_analysis(analysis_id, bind)
     db.refresh(item)
     return {**response_dict(item, True), "answers_saved": len(values)}
 
@@ -304,6 +313,7 @@ def correct_response(
         )
     )
     by_q = {a.question_id: a for a in item.answers}
+    analysis_ids = []
     for q, value in values.items():
         if q.id in by_q:
             answer = by_q[q.id]
@@ -318,9 +328,14 @@ def correct_response(
             db.add(answer)
         if q.code in data.answers:
             db.flush()
-            analyze_text_answer(db, item, answer)
+            analysis = create_text_analysis_task(db, item, answer)
+            if analysis is not None:
+                analysis_ids.append(analysis.id)
     item.lock_version += 1
     db.commit()
+    bind = db.get_bind()
+    for analysis_id in analysis_ids:
+        enqueue_text_analysis(analysis_id, bind)
     db.refresh(item)
     return response_dict(item, True)
 

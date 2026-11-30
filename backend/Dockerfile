@@ -17,7 +17,7 @@ RUN pip install --upgrade pip \
 
 COPY . .
 
-RUN mkdir -p db /cache/huggingface
+RUN mkdir -p db_store /cache/huggingface
 
 ENV HF_HOME=/cache/huggingface
 

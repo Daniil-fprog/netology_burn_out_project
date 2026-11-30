@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
-from app.core.enum import RoleCode
+from app.core.enum import RoleCode, WorkTypeCode
 from app.core.security import hash_password
 from app.models.role import RoleModel, UserRoleModel
 from app.models.user import UserModel
@@ -29,43 +29,43 @@ def seed_roles(db: Session) -> None:
 
 def seed_work_types(db: Session) -> None:
     work_types = (
-        ("lessons", "Проведение уроков", "teaching", Decimal("0.1000")),
-        ("substitutions", "Замены", "teaching", Decimal("0.1000")),
-        ("preparation", "Подготовка к уроку", "teaching_support", Decimal("0.1500")),
-        ("grading", "Проверка работ", "teaching_support", Decimal("0.1000")),
-        ("documentation", "Документация", "administrative", Decimal("0.0500")),
+        (WorkTypeCode.LESSONS, "Проведение уроков", "teaching", Decimal("0.1000")),
+        (WorkTypeCode.SUBSTITUTIONS, "Замены", "teaching", Decimal("0.1000")),
+        (WorkTypeCode.PREPARATION, "Подготовка к уроку", "teaching_support", Decimal("0.1500")),
+        (WorkTypeCode.GRADING, "Проверка работ", "teaching_support", Decimal("0.1000")),
+        (WorkTypeCode.DOCUMENTATION, "Документация", "administrative", Decimal("0.0500")),
         (
-            "parent_communication",
+            WorkTypeCode.PARENT_COMMUNICATION,
             "Общение с родителями",
             "communication",
             Decimal("0.1000"),
         ),
         (
-            "class_management",
+            WorkTypeCode.CLASS_MANAGEMENT,
             "Классное руководство",
             "student_support",
             Decimal("0.1000"),
         ),
         (
-            "meetings_methodology",
+            WorkTypeCode.MEETINGS_METHODOLOGY,
             "Совещания и методическая работа",
             "professional_development",
             Decimal("0.1000"),
         ),
-        ("other", "Прочее", "other", Decimal("0.0000")),
+        (WorkTypeCode.OTHER, "Прочее", "other", Decimal("0.0000")),
     )
 
     existing = {item.code for item in db.query(WorkTypeModel).all()}
 
     for code, name, category_group, complexity_weight in work_types:
-        if code not in existing:
+        if code.value not in existing:
             db.add(
                 WorkTypeModel(
-                    code=code,
+                    code=code.value,
                     name=name,
                     category_group=category_group,
                     complexity_weight=complexity_weight,
-                    requires_comment=code == "other",
+                    requires_comment=code is WorkTypeCode.OTHER,
                 )
             )
 

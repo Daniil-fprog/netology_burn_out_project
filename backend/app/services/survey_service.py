@@ -21,6 +21,8 @@ CATALOG_FILE = (
 
 
 def canonical_hash(value: dict) -> str:
+    """Вычисляет стабильный SHA-256 хеш JSON-описания шаблона опроса."""
+
     return hashlib.sha256(
         json.dumps(
             value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
@@ -29,6 +31,8 @@ def canonical_hash(value: dict) -> str:
 
 
 def seed_surveys(db: Session, catalog: dict | None = None) -> dict:
+    """Загружает новые версии шаблонов опросов без изменения опубликованных версий."""
+
     if catalog is None:
         catalog = json.loads(CATALOG_FILE.read_text(encoding="utf-8"))
 
@@ -101,6 +105,8 @@ def seed_surveys(db: Session, catalog: dict | None = None) -> dict:
 def get_template(
     db: Session, code: str, version: str | None = None
 ) -> SurveyTemplateModel:
+    """Возвращает опубликованный шаблон по коду и необязательной версии."""
+
     query = db.query(SurveyTemplateModel).filter_by(code=code, status="published")
     query = (
         query.filter_by(version=version)
@@ -116,6 +122,8 @@ def get_template(
 def get_response(
     db: Session, school_id: str, response_id: str
 ) -> SurveyResponseModel:
+    """Находит ответ на опрос в заданной школе или возвращает ошибку 404."""
+
     response = (
         db.query(SurveyResponseModel)
         .filter_by(id=response_id, school_id=school_id)
@@ -129,6 +137,8 @@ def get_response(
 def validate_period(
     cadence: str, assessment: date, start: date, end: date, comment_date: date
 ) -> None:
+    """Проверяет соответствие дат дневной, недельной или месячной периодичности."""
+
     if comment_date != assessment:
         raise HTTPException(
             status_code=422,
@@ -159,6 +169,8 @@ def validate_period(
 def validate_answers(
     questions: list[SurveyQuestionModel], answers: dict[str, Any], require_complete: bool
 ) -> dict[SurveyQuestionModel, Any]:
+    """Проверяет полноту, типы и ограничения ответов по настройкам вопросов."""
+
     by_code = {q.code: q for q in questions}
     unknown = set(answers) - set(by_code)
     if unknown:
@@ -212,6 +224,8 @@ def validate_answers(
 
 
 def response_dict(response: SurveyResponseModel, include_comments: bool = True) -> dict:
+    """Формирует безопасное API-представление прохождения опроса и NLP-анализа."""
+
     answers = {}
     for item in response.answers:
         if not include_comments and item.question.type == "long_text":

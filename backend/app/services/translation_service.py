@@ -7,6 +7,8 @@ from app.core.config import TRANSLATION_MODEL_NAME
 
 @lru_cache(maxsize=1)
 def get_translation_pipeline():
+    """Лениво загружает и кеширует модель перевода с русского на английский."""
+
     import torch
     from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
 
@@ -26,6 +28,8 @@ def get_translation_pipeline():
 
 
 def translate_to_english(text: str) -> str:
+    """Переводит непустой русский текст на английский для sentiment-модели."""
+
     if not text or not text.strip():
         return ""
 

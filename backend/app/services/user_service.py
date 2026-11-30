@@ -7,6 +7,8 @@ from app.schemas.user import UserCreate, UserLogin
 
 
 def register_user_service(user_data: UserCreate, db: Session) -> UserModel:
+    """Регистрирует пользователя после проверки уникальности логина и телефона."""
+
     if user_data.login:
         existing_login = (
             db.query(UserModel)
@@ -48,6 +50,8 @@ def register_user_service(user_data: UserCreate, db: Session) -> UserModel:
 
 
 def authenticate_user_service(user_data: UserLogin, db: Session) -> UserModel:
+    """Проверяет учётные данные активного пользователя перед выдачей JWT."""
+
     user = db.query(UserModel).filter(UserModel.login == user_data.login).first()
 
     if user is None:
@@ -56,7 +60,7 @@ def authenticate_user_service(user_data: UserLogin, db: Session) -> UserModel:
             detail="Неверный логин или пароль",
         )
 
-    if not verify_password(user_data.password, user.password_hash):
+    if not verify_password(user_data.password, user.password_hash) or not user.is_active:
         raise HTTPException(
             status_code=401,
             detail="Неверный логин или пароль",

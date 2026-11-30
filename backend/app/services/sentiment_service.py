@@ -14,6 +14,8 @@ PREPROCESSING_VERSION = "latin-clean-v1"
 
 
 def clean_text(text: str) -> str:
+    """Нормализует английский текст перед передачей sentiment-модели."""
+
     text = text.lower()
     text = re.sub(r"http\S+", "", text)
     text = re.sub(r"@\w+", "", text)
@@ -23,6 +25,8 @@ def clean_text(text: str) -> str:
 
 @lru_cache(maxsize=1)
 def get_sentiment_model():
+    """Лениво загружает обученную модель тональности и кеширует её в памяти."""
+
     if not SENTIMENT_MODEL_PATH.is_file():
         raise FileNotFoundError(
             f"Sentiment model is not found: {SENTIMENT_MODEL_PATH}"
@@ -31,6 +35,8 @@ def get_sentiment_model():
 
 
 def calculate_confidence(score: int) -> int:
+    """Вычисляет уверенность модели по удалённости оценки от нейтральной зоны."""
+
     if 35 <= score <= 65:
         return round(abs(score - 50) / 15 * 50)
     if score < 35:
@@ -39,6 +45,8 @@ def calculate_confidence(score: int) -> int:
 
 
 def predict_sentiment(text: str) -> dict:
+    """Определяет эмоциональную метку, оценку и уверенность для текста."""
+
     cleaned = clean_text(text)
     if not cleaned:
         raise ValueError("Text is empty after preprocessing")

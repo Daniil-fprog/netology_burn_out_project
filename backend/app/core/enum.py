@@ -20,6 +20,18 @@ class WorkLocation(str, Enum):
     OTHER = "other"
 
 
+class WorkTypeCode(str, Enum):
+    LESSONS = "lessons"
+    SUBSTITUTIONS = "substitutions"
+    PREPARATION = "preparation"
+    GRADING = "grading"
+    DOCUMENTATION = "documentation"
+    PARENT_COMMUNICATION = "parent_communication"
+    CLASS_MANAGEMENT = "class_management"
+    MEETINGS_METHODOLOGY = "meetings_methodology"
+    OTHER = "other"
+
+
 class DayType(str, Enum):
     SCHOOL_DAY = "Учебный день"
     WEEKEND = "Выходной"

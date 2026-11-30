@@ -3,7 +3,7 @@
 from datetime import date, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field
 
 from app.core.enum import SurveyCadence, SurveyResponseStatus
 from app.schemas.common import ORMModel
@@ -29,24 +29,6 @@ class SurveyStatusUpdate(BaseModel):
 class SurveyCorrectionRequest(BaseModel):
     description: str = Field(min_length=1, max_length=1000)
     answers: dict[str, Any] = Field(min_length=1)
-
-
-class SurveyQuestionDefinition(BaseModel):
-    code: str = Field(min_length=1, max_length=100)
-    title: str = Field(min_length=1)
-    type: str = Field(pattern="^(integer_scale|single_choice|long_text)$")
-    position: int = Field(ge=1)
-    required: bool = False
-    settings: dict[str, Any] = Field(default_factory=dict)
-
-
-class SurveyTemplateCreate(BaseModel):
-    code: str = Field(min_length=1, max_length=80)
-    version: str = Field(min_length=1, max_length=32)
-    title: str = Field(min_length=1, max_length=250)
-    cadence: SurveyCadence
-    locale: str = Field(default="ru-RU", max_length=12)
-    questions: list[SurveyQuestionDefinition] = Field(min_length=1)
 
 
 class SurveyTemplateOut(ORMModel):
@@ -75,32 +57,6 @@ class SurveyQuestionOut(ORMModel):
     required: bool
     settings_jsonb: dict[str, Any]
     created_at: datetime
-
-
-class SurveyResponseCreate(BaseModel):
-    school_id: str
-    teacher_id: str
-    template_id: str
-    cadence: SurveyCadence
-    assessment_date: date
-    period_start: date
-    period_end: date
-    comment_reference_date: date
-    status: Literal[SurveyResponseStatus.DRAFT] = SurveyResponseStatus.DRAFT
-    source: str = Field(default="web", max_length=30)
-    consent_given: Literal[True]
-    client_request_id: str | None = None
-    answers: dict[str, Any] = Field(min_length=1)
-
-    @model_validator(mode="after")
-    def valid_period(self):
-        if self.period_end < self.period_start:
-            raise ValueError("period_end must not be earlier than period_start")
-        if not self.period_start <= self.assessment_date <= self.period_end:
-            raise ValueError("assessment_date must belong to the response period")
-        if self.comment_reference_date != self.assessment_date:
-            raise ValueError("comment_reference_date must equal assessment_date")
-        return self
 
 
 class SurveyAnswerOut(ORMModel):

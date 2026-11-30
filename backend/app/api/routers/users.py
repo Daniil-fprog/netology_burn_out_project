@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user
@@ -43,7 +43,7 @@ def get_users(
     return db.query(UserModel).all()
 
 
-@router.get("/{userId}", response_model=list[UserOut])
+@router.get("/{userId}", response_model=UserOut)
 def get_user_by_id(
     userId: int,
     db: Session = Depends(get_db),
@@ -52,4 +52,8 @@ def get_user_by_id(
     """Возвращает системному администратору пользователя с указанным ID."""
 
     require_roles(db, current_user.id, {RoleCode.SYSTEM_ADMIN})
-    return db.query(UserModel).filter(UserModel.id == userId).all()
+    user = db.query(UserModel).filter(UserModel.id == userId).first()
+    if user is None:
+        raise HTTPException(status_code=404, detail="Пользователь не найден")
+
+    return user

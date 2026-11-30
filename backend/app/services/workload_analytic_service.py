@@ -8,7 +8,7 @@ from app.core.config import PSEUDONYM_SECRET
 
 
 def pseudo(teacher_id: str) -> str:
-    """Return a stable non-reversible teacher key for analytics and exports."""
+    """Создаёт стабильный необратимый ключ преподавателя для аналитики и экспорта."""
 
     return hmac.new(
         PSEUDONYM_SECRET.encode(), teacher_id.encode(), hashlib.sha256
@@ -16,7 +16,7 @@ def pseudo(teacher_id: str) -> str:
 
 
 def safe_cell(value: Any) -> Any:
-    """Prefix formula-like text so spreadsheet applications treat it as data."""
+    """Защищает текст от интерпретации как формулы в табличном редакторе."""
 
     if isinstance(value, str) and value.lstrip("\x00\t\r\n ").startswith(
         ("=", "+", "-", "@")

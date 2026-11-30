@@ -9,7 +9,7 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      - backend_db:/app/db
+      - ./backend/db_store:/app/db_store
       - huggingface_cache:/cache/huggingface
     restart: unless-stopped
 
@@ -24,12 +24,6 @@ services:
     restart: unless-stopped
 
 volumes:
-  backend_db:
-    driver: local
-    driver_opts:
-      type: none
-      o: bind
-      device: ./data/db
   huggingface_cache:
     driver: local
     driver_opts:
