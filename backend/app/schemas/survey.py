@@ -48,6 +48,7 @@ class SurveyTemplateOut(ORMModel):
     title: str
     cadence: SurveyCadence
     locale: str
+    estimated_minutes: int
     definition_jsonb: dict[str, Any]
     content_hash: str
     status: SurveyTemplateStatus

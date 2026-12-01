@@ -40,6 +40,14 @@ def test_seed_is_idempotent_and_has_31_questions(db_session):
     assert seed_surveys(db_session)["created"] == 0
     assert db_session.query(SurveyTemplateModel).count() == 3
     assert db_session.query(SurveyQuestionModel).count() == 31
+    assert {
+        template.code: template.estimated_minutes
+        for template in db_session.query(SurveyTemplateModel).all()
+    } == {
+        "daily_checkin": 2,
+        "weekly_reflection": 4,
+        "monthly_wellbeing": 5,
+    }
 
 
 def test_workload_total_keeps_missingness():

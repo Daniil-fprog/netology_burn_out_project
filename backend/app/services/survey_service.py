@@ -44,8 +44,16 @@ def seed_surveys(db: Session, catalog: dict | None = None) -> dict:
     created = 0
     for definition in catalog.get("surveys", []):
         code, version = definition.get("code"), definition.get("version")
+        estimated_minutes = definition.get("estimated_minutes")
 
-        if not code or not version or not isinstance(definition.get("questions"), list):
+        if (
+            not code
+            or not version
+            or not isinstance(definition.get("questions"), list)
+            or isinstance(estimated_minutes, bool)
+            or not isinstance(estimated_minutes, int)
+            or estimated_minutes <= 0
+        ):
             raise HTTPException(status_code=422, detail="Неверный каталог опросов")
 
         digest = canonical_hash(definition)
@@ -71,6 +79,7 @@ def seed_surveys(db: Session, catalog: dict | None = None) -> dict:
             title=definition["title"],
             cadence=definition["cadence"],
             locale=definition.get("locale", "ru-RU"),
+            estimated_minutes=estimated_minutes,
             definition_jsonb=definition,
             content_hash=digest,
             status=SurveyTemplateStatus.PUBLISHED,

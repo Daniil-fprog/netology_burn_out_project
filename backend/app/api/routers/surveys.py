@@ -77,7 +77,7 @@ def list_surveys(
             "version": x.version,
             "title": x.title,
             "cadence": x.cadence,
-            "estimated_minutes": x.definition_jsonb.get("estimated_minutes"),
+            "estimated_minutes": x.estimated_minutes,
         }
         for x in rows
     ]

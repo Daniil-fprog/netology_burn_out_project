@@ -37,6 +37,7 @@ class SurveyTemplateModel(TimestampMixin, Base):
     title = Column(String(250), nullable=False)
     cadence = Column(String(20), nullable=False)
     locale = Column(String(12), nullable=False, default="ru-RU")
+    estimated_minutes = Column(Integer, nullable=False)
     definition_jsonb = Column(JSON, nullable=False)
     content_hash = Column(String(64), nullable=False)
     status = Column(String(20), nullable=False, default=SurveyTemplateStatus.DRAFT)
