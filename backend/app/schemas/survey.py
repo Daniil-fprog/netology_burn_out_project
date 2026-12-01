@@ -22,7 +22,6 @@ class SurveyResponseRequest(BaseModel):
     survey_code: str
     survey_version: str | None = None
     source: SurveySource = SurveySource.WEB_FORM
-    client_request_id: str | None = None
     consent_given: Literal[True]
     answers: dict[str, Any] = Field(min_length=1)
 
@@ -110,7 +109,6 @@ class SurveyResponseOut(ORMModel):
     consent_given: bool
     consented_at: datetime | None
     approved_at: datetime | None
-    client_request_id: str | None
     lock_version: int
     answers: list[SurveyAnswerOut] = Field(default_factory=list)
     analyses: list[SurveyNLPAnalysisOut] = Field(default_factory=list)

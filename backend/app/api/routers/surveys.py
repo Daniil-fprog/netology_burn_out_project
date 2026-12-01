@@ -168,24 +168,6 @@ def create_response(
         template.cadence,
         assessment_date,
     )
-    if data.client_request_id:
-        existing = (
-            db.query(SurveyResponseModel)
-            .filter_by(teacher_id=teacher_id, client_request_id=data.client_request_id)
-            .first()
-        )
-        if existing:
-            incoming = data.answers
-            saved = {a.question.code: a.value_jsonb for a in existing.answers}
-            if incoming != saved or data.consent_given != existing.consent_given:
-                raise HTTPException(
-                    status_code=409,
-                    detail="client_request_id уже использован с другими данными",
-                )
-            return {
-                **response_dict(existing, True),
-                "answers_saved": len(existing.answers),
-            }
     conflict = (
         db.query(SurveyResponseModel)
         .filter_by(
@@ -227,7 +209,6 @@ def create_response(
         consent_given=True,
         consented_at=consented_at,
         approved_at=None,
-        client_request_id=data.client_request_id,
     )
     db.add(item)
     db.flush()

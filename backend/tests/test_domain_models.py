@@ -114,6 +114,16 @@ def test_survey_creation_rejects_client_supplied_dates():
         )
 
 
+def test_survey_creation_rejects_client_request_id():
+    with pytest.raises(ValidationError):
+        SurveyResponseRequest(
+            survey_code="daily_checkin",
+            client_request_id="99063ffc-20c7-41bb-93c0-290eaf803c3c",
+            consent_given=True,
+            answers={"fatigue_score": 3},
+        )
+
+
 def test_survey_period_is_calculated_from_cadence_and_current_date():
     assessment_date = date(2026, 12, 3)
 

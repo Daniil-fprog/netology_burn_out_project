@@ -77,9 +77,6 @@ class SurveyResponseModel(TimestampMixin, Base):
     __tablename__ = "survey_responses"
     __table_args__ = (
         CheckConstraint("period_start <= period_end", name="ck_response_period"),
-        UniqueConstraint(
-            "teacher_id", "client_request_id", name="uq_response_client_request"
-        ),
         Index("ix_response_teacher_period", "teacher_id", "period_start", "period_end"),
         Index(
             "uq_survey_active_response_period",
@@ -120,7 +117,6 @@ class SurveyResponseModel(TimestampMixin, Base):
     consent_given = Column(Boolean, nullable=False, default=False)
     consented_at = Column(DateTime(timezone=True))
     approved_at = Column(DateTime(timezone=True))
-    client_request_id = Column(String(36))
     lock_version = Column(Integer, nullable=False, default=1)
     template = relationship("SurveyTemplateModel")
     answers = relationship(
