@@ -4,9 +4,10 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from app.core.security import hash_password
+from app.core.security import create_access_token, get_current_user, hash_password
 from app.db.database import get_db, Base, engine
 from app.main import app
 from app.models.user import UserModel
@@ -46,7 +47,7 @@ def client():
 
 
 class TestLogin:
-    """Тесты эндпоинта POST /users/login."""
+    """Тесты эндпоинта POST /api/v1/users/login."""
 
     def test_login_success(self, client):
         """Успешный вход пользователя."""
@@ -67,7 +68,7 @@ class TestLogin:
             "login": "testuser",
             "password": "testpass123",
         }
-        response = client.post("/users/login", json=login_data)
+        response = client.post("/api/v1/users/login", json=login_data)
         
         assert response.status_code == 200
         data = response.json()
@@ -80,14 +81,36 @@ class TestLogin:
             "login": "nonexistent",
             "password": "wrongpassword",
         }
-        response = client.post("/users/login", json=login_data)
+        response = client.post("/api/v1/users/login", json=login_data)
         
         assert response.status_code == 401
         assert response.json()["detail"] == "Неверный логин или пароль"
 
+    def test_login_rejects_inactive_user(self, client):
+        """Деактивированная учётная запись не получает токен."""
+        user = UserModel(
+            name="Деактивированный пользователь",
+            login="inactive-login",
+            password_hash=hash_password("testpass123"),
+            is_active=False,
+        )
+        db = TestingSessionLocal()
+        db.add(user)
+        db.commit()
+        db.close()
+
+        response = client.post(
+            "/api/v1/users/login",
+            json={"login": "inactive-login", "password": "testpass123"},
+        )
+
+        assert response.status_code == 401
+        assert response.json()["detail"] == "Неверный логин или пароль"
+        assert "access_token" not in response.json()
+
     def test_login_empty_body(self, client):
         """Вход с пустым телом запроса."""
-        response = client.post("/users/login", json={})
+        response = client.post("/api/v1/users/login", json={})
         
         assert response.status_code == 422
 
@@ -96,7 +119,7 @@ class TestLogin:
         login_data = {
             "password": "somepassword",
         }
-        response = client.post("/users/login", json=login_data)
+        response = client.post("/api/v1/users/login", json=login_data)
         
         assert response.status_code == 422
 
@@ -105,7 +128,7 @@ class TestLogin:
         login_data = {
             "login": "someuser",
         }
-        response = client.post("/users/login", json=login_data)
+        response = client.post("/api/v1/users/login", json=login_data)
         
         assert response.status_code == 422
 
@@ -127,7 +150,7 @@ class TestLogin:
             "login": "emptyuser",
             "password": "",
         }
-        response = client.post("/users/login", json=login_data)
+        response = client.post("/api/v1/users/login", json=login_data)
 
         # Pydantic возвращает 422 при валидации пустого пароля
         assert response.status_code == 422
@@ -138,6 +161,29 @@ class TestLogin:
             "login": "testuser",
             "password": "   ",
         }
-        response = client.post("/users/login", json=login_data)
+        response = client.post("/api/v1/users/login", json=login_data)
         
         assert response.status_code == 401
+
+
+def test_get_current_user_rejects_inactive_user(client):
+    db = TestingSessionLocal()
+    try:
+        user = UserModel(
+            name="Деактивированный пользователь",
+            login="inactive-user",
+            password_hash=hash_password("testpass123"),
+            is_active=False,
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        token = create_access_token({"sub": str(user.id)})
+
+        with pytest.raises(HTTPException) as exc_info:
+            get_current_user(token=token, db=db)
+
+        assert exc_info.value.status_code == 401
+        assert exc_info.value.detail == "Пользователь не авторизован"
+    finally:
+        db.close()

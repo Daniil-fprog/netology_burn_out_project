@@ -6,24 +6,41 @@ from decimal import Decimal
 import pytest
 from pydantic import ValidationError
 
-from app.core.enum import DayType, RoleCode, WorkLocation, WorkUnit, WorkloadTemplateWorkTypeCode
-from app.core.workload_import_contract import DAY_TYPES, WORK_TYPE_CODES
+from app.core.enum import DayType, RoleCode, SurveyCadence, WorkLocation
 from app.db.database import Base
+from app.models import RoleModel, SurveyTemplateModel, WorkTypeModel
+from app.scripts.seed_database import seed_database
 from app.schemas.work_type import WorkTypeCreate
+from app.schemas.survey import SurveyResponseRequest
 from app.schemas.workload import ActualWorkEntryCreate, DailyWorkLogCreate
+from app.services.survey_service import calculate_survey_period
 
 
 def test_required_domain_tables_are_registered():
     expected = {
-        "roles", "user_roles", "school_groups", "school_group_schools",
-        "user_school_group_assignments", "work_types", "workload_plan_versions",
-        "planned_work_items", "daily_work_logs", "actual_work_entries", "export_jobs",
+        "users", "roles", "user_roles", "schools", "teachers",
+        "user_school_access", "workload_types", "workload_daily_logs",
+        "workload_actual_entries", "survey_templates", "survey_questions",
+        "survey_responses", "survey_answers", "survey_nlp_analyses",
+        "audit_events",
     }
-    assert expected <= set(Base.metadata.tables)
+    assert set(Base.metadata.tables) == expected
     assert "permissions" not in Base.metadata.tables
     assert "role_permissions" not in Base.metadata.tables
     assert "survey_export_jobs" not in Base.metadata.tables
     assert "survey_ml_labels" not in Base.metadata.tables
+    assert "survey_consents" not in Base.metadata.tables
+
+
+def test_database_seed_is_idempotent(db_session):
+    first = seed_database(db_session)
+    second = seed_database(db_session)
+
+    assert first["survey_templates_created"] == 3
+    assert second["survey_templates_created"] == 0
+    assert db_session.query(RoleModel).count() == len(RoleCode)
+    assert db_session.query(WorkTypeModel).count() == 9
+    assert db_session.query(SurveyTemplateModel).count() == 3
 
 
 def test_school_assignment_does_not_duplicate_role_or_teacher_link():
@@ -41,13 +58,8 @@ def test_role_codes_match_specification():
     }
 
 
-def test_workload_import_contract_is_derived_from_enums():
-    assert DAY_TYPES == frozenset(item.value for item in DayType)
-    assert WORK_TYPE_CODES == tuple(item.value for item in WorkloadTemplateWorkTypeCode)
-
-
 def test_work_type_has_no_persistence_unit_fields():
-    columns = set(Base.metadata.tables["work_types"].columns)
+    columns = set(Base.metadata.tables["workload_types"].columns)
     assert "default_unit" not in columns
     assert "allowed_units" not in columns
     work_type = WorkTypeCreate(
@@ -62,12 +74,14 @@ def test_work_type_has_no_persistence_unit_fields():
 def test_daily_actual_total_cannot_exceed_24_hours():
     entries = [
         ActualWorkEntryCreate(
-            work_type_id="work-type-id", duration=Decimal("20"),
-            unit=WorkUnit.CLOCK_HOUR, location=WorkLocation.SCHOOL,
+            work_type_id="work-type-id",
+            duration_hours=Decimal("20"),
+            location=WorkLocation.SCHOOL,
         ),
         ActualWorkEntryCreate(
-            work_type_id="work-type-id", duration=Decimal("5"),
-            unit=WorkUnit.CLOCK_HOUR, location=WorkLocation.HOME,
+            work_type_id="work-type-id",
+            duration_hours=Decimal("5"),
+            location=WorkLocation.HOME,
         ),
     ]
     with pytest.raises(ValidationError):
@@ -77,21 +91,64 @@ def test_daily_actual_total_cannot_exceed_24_hours():
         )
 
 
-def test_daily_actual_accepts_explicit_mixed_units():
-    log = DailyWorkLogCreate(
-        teacher_id="teacher-id",
-        work_date=date(2026, 11, 6),
-        day_type=DayType.SCHOOL_DAY,
-        entries=[
-            ActualWorkEntryCreate(
-                work_type_id="lessons", duration=Decimal("8"),
-                unit=WorkUnit.TEACHING_HOUR, location=WorkLocation.SCHOOL,
-            ),
-            ActualWorkEntryCreate(
-                work_type_id="preparation", duration=Decimal("2"),
-                unit=WorkUnit.CLOCK_HOUR, location=WorkLocation.HOME,
-            ),
-        ],
+def test_daily_actual_accepts_only_clock_duration_hours():
+    entry = ActualWorkEntryCreate(
+        work_type_id="lessons",
+        duration_hours=Decimal("2.5"),
+        location=WorkLocation.SCHOOL,
     )
-    assert [entry.duration_hours for entry in log.entries] == [Decimal("6.00"), Decimal("2")]
-    assert all("unit" not in entry.model_dump() for entry in log.entries)
+    assert entry.duration_hours == Decimal("2.5")
+
+    with pytest.raises(ValidationError):
+        ActualWorkEntryCreate(
+            work_type_id="lessons",
+            duration=Decimal("2"),
+            unit="teaching_hour",
+            location=WorkLocation.SCHOOL,
+        )
+
+
+def test_survey_creation_requires_embedded_consent():
+    with pytest.raises(ValidationError):
+        SurveyResponseRequest(
+            survey_code="daily_checkin",
+            consent_given=False,
+            answers={"fatigue_score": 3},
+        )
+
+
+def test_survey_creation_rejects_client_supplied_dates():
+    with pytest.raises(ValidationError):
+        SurveyResponseRequest(
+            survey_code="daily_checkin",
+            assessment_date=date(2026, 11, 18),
+            consent_given=True,
+            answers={"fatigue_score": 3},
+        )
+
+
+def test_survey_creation_rejects_client_request_id():
+    with pytest.raises(ValidationError):
+        SurveyResponseRequest(
+            survey_code="daily_checkin",
+            client_request_id="99063ffc-20c7-41bb-93c0-290eaf803c3c",
+            consent_given=True,
+            answers={"fatigue_score": 3},
+        )
+
+
+def test_survey_period_is_calculated_from_cadence_and_current_date():
+    assessment_date = date(2026, 12, 3)
+
+    assert calculate_survey_period(
+        SurveyCadence.DAILY,
+        assessment_date,
+    ) == (date(2026, 12, 3), date(2026, 12, 3))
+    assert calculate_survey_period(
+        SurveyCadence.WEEKLY,
+        assessment_date,
+    ) == (date(2026, 11, 30), date(2026, 12, 6))
+    assert calculate_survey_period(
+        SurveyCadence.MONTHLY,
+        assessment_date,
+    ) == (date(2026, 12, 1), date(2026, 12, 31))

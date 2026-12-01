@@ -5,12 +5,49 @@ services:
     container_name: mindmood-backend
     environment:
       HF_HOME: /cache/huggingface
+      REDIS_URL: redis://redis:6379/0
+      NLP_QUEUE_NAME: survey-nlp
       CORS_ALLOWED_ORIGINS: http://localhost,http://localhost:8080,http://127.0.0.1,http://127.0.0.1:8080,http://139.100.207.142,http://139.100.207.142:8080
     ports:
       - "8000:8000"
     volumes:
-      - backend_db:/app/db
+      - ./backend/db_store:/app/db_store
       - huggingface_cache:/cache/huggingface
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  nlp-worker:
+    build:
+      context: ./backend
+    container_name: mindmood-nlp-worker
+    command: ["python", "-m", "app.workers.nlp_worker"]
+    environment:
+      HF_HOME: /cache/huggingface
+      REDIS_URL: redis://redis:6379/0
+      NLP_QUEUE_NAME: survey-nlp
+    volumes:
+      - ./backend/db_store:/app/db_store
+      - huggingface_cache:/cache/huggingface
+    depends_on:
+      backend:
+        condition: service_started
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: mindmood-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
     restart: unless-stopped
 
   frontend:
@@ -24,12 +61,7 @@ services:
     restart: unless-stopped
 
 volumes:
-  backend_db:
-    driver: local
-    driver_opts:
-      type: none
-      o: bind
-      device: ./data/db
+  redis_data:
   huggingface_cache:
     driver: local
     driver_opts:
