@@ -79,7 +79,9 @@ def create_teacher(
 
     return {
         "id": teacher.id,
+        "user_id": teacher.user_id,
         "external_id": teacher.external_id,
+        "full_name": teacher.full_name,
         "subject": teacher.subject,
         "is_active": teacher.is_active,
     }
