@@ -49,6 +49,7 @@ python3 -m venv venv
 source venv/bin/activate
 python -m pip install -r requirements-dev.txt
 alembic upgrade head
+python -m app.scripts.seed_database
 uvicorn app.main:app --reload
 ```
 

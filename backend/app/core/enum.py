@@ -79,6 +79,10 @@ class SurveyNLPAnalysisStatus(str, Enum):
     FAILED = "failed"
 
 
+class SurveyExportPurpose(str, Enum):
+    RESPONSES = "responses"
+
+
 class AuditAction(str, Enum):
     CREATE = "create"
     UPDATE = "update"

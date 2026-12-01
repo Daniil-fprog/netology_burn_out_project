@@ -8,6 +8,8 @@ from pydantic import ValidationError
 
 from app.core.enum import DayType, RoleCode, SurveyCadence, WorkLocation
 from app.db.database import Base
+from app.models import RoleModel, SurveyTemplateModel, WorkTypeModel
+from app.scripts.seed_database import seed_database
 from app.schemas.work_type import WorkTypeCreate
 from app.schemas.survey import SurveyResponseRequest
 from app.schemas.workload import ActualWorkEntryCreate, DailyWorkLogCreate
@@ -28,6 +30,17 @@ def test_required_domain_tables_are_registered():
     assert "survey_export_jobs" not in Base.metadata.tables
     assert "survey_ml_labels" not in Base.metadata.tables
     assert "survey_consents" not in Base.metadata.tables
+
+
+def test_database_seed_is_idempotent(db_session):
+    first = seed_database(db_session)
+    second = seed_database(db_session)
+
+    assert first["survey_templates_created"] == 3
+    assert second["survey_templates_created"] == 0
+    assert db_session.query(RoleModel).count() == len(RoleCode)
+    assert db_session.query(WorkTypeModel).count() == 9
+    assert db_session.query(SurveyTemplateModel).count() == 3
 
 
 def test_school_assignment_does_not_duplicate_role_or_teacher_link():

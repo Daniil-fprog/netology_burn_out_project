@@ -11,6 +11,7 @@ from app.core.enum import (
     SurveyNLPAnalysisStatus,
     SurveyQuestionType,
     SurveyResponseStatus,
+    SurveySource,
     SurveyTemplateStatus,
     WorkLocation,
     WorkTypeCode,
@@ -87,6 +88,42 @@ def test_completion_period_starts_from_teacher_creation_date(
     )
     db_session.add(teacher)
     db_session.commit()
+    seed_surveys(db_session)
+    template = db_session.query(SurveyTemplateModel).filter_by(
+        code="daily_checkin",
+        version="1.0.0",
+    ).one()
+    db_session.add_all(
+        [
+            SurveyResponseModel(
+                school_id=school.id,
+                teacher_id=teacher.id,
+                template_id=template.id,
+                cadence=template.cadence,
+                assessment_date=date(2026, 12, 2),
+                period_start=date(2026, 12, 2),
+                period_end=date(2026, 12, 2),
+                comment_reference_date=date(2026, 12, 2),
+                status=SurveyResponseStatus.APPROVED,
+                source=SurveySource.WEB_FORM,
+                consent_given=True,
+            ),
+            SurveyResponseModel(
+                school_id=school.id,
+                teacher_id=teacher.id,
+                template_id=template.id,
+                cadence=template.cadence,
+                assessment_date=date(2026, 12, 4),
+                period_start=date(2026, 12, 4),
+                period_end=date(2026, 12, 4),
+                comment_reference_date=date(2026, 12, 4),
+                status=SurveyResponseStatus.APPROVED,
+                source=SurveySource.WEB_FORM,
+                consent_given=True,
+            ),
+        ]
+    )
+    db_session.commit()
 
     response = client.get(
         f"/api/v1/schools/{school.id}/survey-analytics/completion",
@@ -97,12 +134,13 @@ def test_completion_period_starts_from_teacher_creation_date(
     assert response.status_code == 200
     result = response.json()["items"][0]
     assert result["by_cadence"] == {
-        "daily": {"completed": 0, "expected": 8},
-        "weekly": {"completed": 0, "expected": 2},
-        "monthly": {"completed": 0, "expected": 1},
+        "daily": 1,
+        "weekly": 0,
+        "monthly": 0,
     }
-    assert result["expected"] == 11
-    assert result["completion_rate"] == 0
+    assert result["completed"] == 1
+    assert "expected" not in result
+    assert "completion_rate" not in result
 
     before_creation = client.get(
         f"/api/v1/schools/{school.id}/survey-analytics/completion",
@@ -112,8 +150,7 @@ def test_completion_period_starts_from_teacher_creation_date(
 
     assert before_creation.status_code == 200
     before_creation_result = before_creation.json()["items"][0]
-    assert before_creation_result["expected"] == 0
-    assert before_creation_result["completion_rate"] is None
+    assert before_creation_result["completed"] == 0
 
 
 def test_analytic_helpers_pseudonymize_and_protect_spreadsheet_cells():
@@ -412,6 +449,21 @@ def test_survey_response_approve_and_admin_deactivate(
         params={"date_from": "2026-11-19", "date_to": "2026-11-18"},
     )
     assert reversed_export_period.status_code == 422
+
+    export_response = client.get(
+        f"/api/v1/schools/{school.id}/surveys/exports",
+        headers=auth_headers,
+        params={
+            "format": "json",
+            "date_from": "2026-11-18",
+            "date_to": "2026-11-18",
+        },
+    )
+    assert export_response.status_code == 200
+    exported_rows = export_response.json()
+    assert len(exported_rows) == 1
+    assert "today_workload_feeling" not in exported_rows[0]
+    assert exported_rows[0]["main_overload_source"] == "teaching"
 
     deactivate_response = client.post(
         f"/api/v1/schools/{school.id}/survey-responses/{response_id}/approve",

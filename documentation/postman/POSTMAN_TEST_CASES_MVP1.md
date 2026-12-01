@@ -205,10 +205,6 @@ ID и токены коллекция сохраняет автоматичес�
 {
   "survey_code": "daily_checkin",
   "survey_version": "1.0.0",
-  "assessment_date": "{{test_date}}",
-  "period_start": "{{test_date}}",
-  "period_end": "{{test_date}}",
-  "comment_reference_date": "{{test_date}}",
   "source": "web_form",
   "consent_given": true,
   "answers": {
@@ -223,6 +219,9 @@ ID и токены коллекция сохраняет автоматичес�
   }
 }
 ```
+
+Дату прохождения и границы периода backend определяет самостоятельно по текущей
+дате и периодичности шаблона.
 
 Ожидается: `201`, статус `draft`, получен `survey_response_id`, а все ответы сохранены в `answers`. Текстовый ответ ставится в Redis-очередь, поэтому начальный статус анализа может быть `pending`, `processing` или уже `completed`.
 
@@ -251,10 +250,10 @@ ID и токены коллекция сохраняет автоматичес�
 
 | Проверка | Что отправить | Что должно произойти |
 |---|---|---|
-| Охват | `GET .../survey-analytics/completion?date_from=...&date_to=...` | `200`, для преподавателя есть `completed`, `expected`, `completion_rate`; `denominator_policy=calendar_periods_v1` означает расчёт ожидаемого числа по календарным дням, неделям и месяцам |
+| Охват | `GET .../survey-analytics/completion?date_from=...&date_to=...` | `200`, для преподавателя есть фактическое число подтверждённых опросов `completed` и разбивка `by_cadence` |
 | Обратный период охвата | Поменять `date_from` и `date_to` местами | `422`, `detail="date_from позже date_to"` |
 | Нагрузка и самочувствие | `GET .../teachers/{teacher_id}/workload-and-wellbeing?date_from=...&date_to=...` | `200`, запись содержит `workload` и `surveys` |
-| Экспорт JSON | `GET .../surveys/exports?format=json&report=responses` | `200`, есть `consent_given` и `consented_at`, преподаватель указан как `teacher_key`, сырого ФИО нет |
+| Экспорт JSON | `GET .../surveys/exports?format=json` | `200`, есть `consent_given` и `consented_at`, преподаватель указан как `teacher_key`, сырого ФИО и текстовых комментариев нет |
 | Экспорт CSV | Изменить `format` на `csv` | `200`, скачивается CSV |
 | Экспорт XLSX | Изменить `format` на `xlsx` | `200`, скачивается XLSX |
 

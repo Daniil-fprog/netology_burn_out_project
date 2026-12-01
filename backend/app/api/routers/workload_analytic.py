@@ -1,6 +1,6 @@
 """Analytics endpoints combining teacher workload and survey responses."""
 
-from datetime import date, timedelta
+from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -54,29 +54,6 @@ def completion(
     items = []
     for teacher in teachers:
         calculation_date_from = max(date_from, teacher.created_at.date())
-        if calculation_date_from > date_to:
-            expected_per_teacher = {cadence: 0 for cadence in SurveyCadence}
-        else:
-            days = (date_to - calculation_date_from).days + 1
-            period_dates = [
-                calculation_date_from + timedelta(days=i) for i in range(days)
-            ]
-            expected_per_teacher = {
-                SurveyCadence.DAILY: days,
-                SurveyCadence.WEEKLY: len(
-                    {
-                        current_date
-                        - timedelta(days=current_date.weekday())
-                        for current_date in period_dates
-                    }
-                ),
-                SurveyCadence.MONTHLY: len(
-                    {
-                        (current_date.year, current_date.month)
-                        for current_date in period_dates
-                    }
-                ),
-            }
         counts = {cadence: 0 for cadence in SurveyCadence}
         rows = (
             db.query(SurveyResponseModel)
@@ -92,22 +69,13 @@ def completion(
         )
         for item in rows:
             counts[item.cadence] += 1
-        expected = sum(expected_per_teacher.values())
         completed = sum(counts.values())
         items.append(
             {
                 "teacher_id": teacher.id,
                 "teacher_key": pseudo(teacher.id),
                 "completed": completed,
-                "expected": expected,
-                "completion_rate": completed / expected if expected else None,
-                "by_cadence": {
-                    key: {
-                        "completed": counts[key],
-                        "expected": expected_per_teacher[key],
-                    }
-                    for key in counts
-                },
+                "by_cadence": counts,
             }
         )
     return {"date_from": date_from, "date_to": date_to, "items": items}

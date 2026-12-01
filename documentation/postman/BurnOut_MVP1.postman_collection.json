@@ -520,7 +520,7 @@
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"survey_code\": \"{{survey_code}}\",\n  \"survey_version\": \"{{survey_version}}\",\n  \"assessment_date\": \"{{test_date}}\",\n  \"period_start\": \"{{test_date}}\",\n  \"period_end\": \"{{test_date}}\",\n  \"comment_reference_date\": \"{{test_date}}\",\n  \"source\": \"web_form\",\n  \"client_request_id\": \"postman-{{$guid}}\",\n  \"consent_given\": true,\n  \"answers\": {\n    \"fatigue_score\": 3,\n    \"stress_score\": 2,\n    \"workload_perception\": 3,\n    \"emotional_exhaustion_today\": 2,\n    \"recovery_capacity\": 4,\n    \"control_over_tasks\": 4,\n    \"main_overload_source\": \"documentation\",\n    \"today_workload_feeling\": \"Нагрузка была умеренной, к вечеру появилась усталость.\"\n  }\n}",
+              "raw": "{\n  \"survey_code\": \"{{survey_code}}\",\n  \"survey_version\": \"{{survey_version}}\",\n  \"source\": \"web_form\",\n  \"consent_given\": true,\n  \"answers\": {\n    \"fatigue_score\": 3,\n    \"stress_score\": 2,\n    \"workload_perception\": 3,\n    \"emotional_exhaustion_today\": 2,\n    \"recovery_capacity\": 4,\n    \"control_over_tasks\": 4,\n    \"main_overload_source\": \"documentation\",\n    \"today_workload_feeling\": \"Нагрузка была умеренной, к вечеру появилась усталость.\"\n  }\n}",
               "options": { "raw": { "language": "json" } }
             },
             "url": { "raw": "{{base_url}}/api/v1/schools/{{school_id}}/survey-responses", "host": ["{{base_url}}"], "path": ["api", "v1", "schools", "{{school_id}}", "survey-responses"] }
@@ -760,12 +760,11 @@
           "request": {
             "method": "GET",
             "url": {
-              "raw": "{{base_url}}/api/v1/schools/{{school_id}}/surveys/exports?format=json&report=responses&date_from={{date_from}}&date_to={{date_to}}",
+              "raw": "{{base_url}}/api/v1/schools/{{school_id}}/surveys/exports?format=json&date_from={{date_from}}&date_to={{date_to}}",
               "host": ["{{base_url}}"],
               "path": ["api", "v1", "schools", "{{school_id}}", "surveys", "exports"],
               "query": [
                 { "key": "format", "value": "json" },
-                { "key": "report", "value": "responses" },
                 { "key": "date_from", "value": "{{date_from}}" },
                 { "key": "date_to", "value": "{{date_to}}" }
               ]
@@ -778,12 +777,11 @@
           "request": {
             "method": "GET",
             "url": {
-              "raw": "{{base_url}}/api/v1/schools/{{school_id}}/surveys/exports?format=csv&report=responses&date_from={{date_from}}&date_to={{date_to}}",
+              "raw": "{{base_url}}/api/v1/schools/{{school_id}}/surveys/exports?format=csv&date_from={{date_from}}&date_to={{date_to}}",
               "host": ["{{base_url}}"],
               "path": ["api", "v1", "schools", "{{school_id}}", "surveys", "exports"],
               "query": [
                 { "key": "format", "value": "csv" },
-                { "key": "report", "value": "responses" },
                 { "key": "date_from", "value": "{{date_from}}" },
                 { "key": "date_to", "value": "{{date_to}}" }
               ]
@@ -807,12 +805,11 @@
           "request": {
             "method": "GET",
             "url": {
-              "raw": "{{base_url}}/api/v1/schools/{{school_id}}/surveys/exports?format=xlsx&report=responses&date_from={{date_from}}&date_to={{date_to}}",
+              "raw": "{{base_url}}/api/v1/schools/{{school_id}}/surveys/exports?format=xlsx&date_from={{date_from}}&date_to={{date_to}}",
               "host": ["{{base_url}}"],
               "path": ["api", "v1", "schools", "{{school_id}}", "surveys", "exports"],
               "query": [
                 { "key": "format", "value": "xlsx" },
-                { "key": "report", "value": "responses" },
                 { "key": "date_from", "value": "{{date_from}}" },
                 { "key": "date_to", "value": "{{date_to}}" }
               ]
@@ -836,12 +833,11 @@
           "request": {
             "method": "GET",
             "url": {
-              "raw": "{{base_url}}/api/v1/schools/{{school_id}}/surveys/exports?format=json&report=responses&date_from={{date_to}}&date_to={{date_from}}",
+              "raw": "{{base_url}}/api/v1/schools/{{school_id}}/surveys/exports?format=json&date_from={{date_to}}&date_to={{date_from}}",
               "host": ["{{base_url}}"],
               "path": ["api", "v1", "schools", "{{school_id}}", "surveys", "exports"],
               "query": [
                 { "key": "format", "value": "json" },
-                { "key": "report", "value": "responses" },
                 { "key": "date_from", "value": "{{date_to}}" },
                 { "key": "date_to", "value": "{{date_from}}" }
               ]

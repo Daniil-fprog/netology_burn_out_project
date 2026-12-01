@@ -6,20 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.v1 import router as api_v1_router
 from app.core.config import CORS_ALLOWED_ORIGINS
 from app.db.database import SessionLocal
-from app.db.seed import seed_admin_user, seed_roles, seed_work_types
-from app.services.survey_service import seed_surveys
 from app.services.text_analysis_service import resume_text_analysis_queue
-
-
-# Заполняем БД тестовыми данными
-db = SessionLocal()
-try:
-    seed_roles(db)
-    seed_work_types(db)
-    seed_admin_user(db)
-    seed_surveys(db)
-finally:
-    db.close()
 
 
 @asynccontextmanager

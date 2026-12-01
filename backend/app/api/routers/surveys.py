@@ -11,6 +11,7 @@ from app.core.enum import (
     AuditAction,
     AuditEntityType,
     RoleCode,
+    SurveyExportPurpose,
     SurveyResponseStatus,
     SurveyTemplateStatus,
 )
@@ -405,7 +406,6 @@ def response(
 def export_surveys(
     school_id: str,
     format: str = Query("xlsx", pattern="^(xlsx|csv|json)$"),
-    report: str = Query("responses", pattern="^(responses|summary)$"),
     date_from: date | None = None,
     date_to: date | None = None,
     db: Session = Depends(get_db),
@@ -454,7 +454,7 @@ def export_surveys(
             action=AuditAction.EXPORT,
             entity_type=AuditEntityType.SURVEYS,
             school_id=school_id,
-            purpose=report,
+            purpose=SurveyExportPurpose.RESPONSES,
             changes={"format": format, "rows": len(rows)},
         )
     )

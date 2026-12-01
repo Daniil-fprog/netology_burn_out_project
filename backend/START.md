@@ -58,6 +58,7 @@ python -m pip install -r requirements-dev.txt
 
 ```bash
 alembic upgrade head
+python -m app.scripts.seed_database
 ```
 
 По умолчанию используется SQLite-база:
@@ -66,7 +67,8 @@ alembic upgrade head
 db_store/burn_out.db
 ```
 
-При первом запуске приложение добавит начальные роли, виды работ, административную учётную запись и шаблоны опросов.
+После миграций отдельная команда seed добавит начальные роли, виды работ,
+административную учётную запись и шаблоны опросов. Команда идемпотентна.
 
 ### 1.5. Запустить Uvicorn
 
@@ -112,6 +114,7 @@ deactivate
 ```bash
 export DATABASE_URL='postgresql+psycopg://user:password@localhost:5432/teacher_workload'
 alembic upgrade head
+python -m app.scripts.seed_database
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
@@ -161,11 +164,11 @@ docker run -d \
   -e DATABASE_URL=sqlite:////app/db_store/burn_out.db \
   -v "$(pwd)/../data/backend-db:/app/db_store" \
   -v "$(pwd)/../data/cache:/cache/huggingface" \
-  mindmood-backend:local \
-  sh -c 'alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000'
+  mindmood-backend:local
 ```
 
-Перед запуском Uvicorn контейнер применит миграции Alembic. Поэтому команда подходит и для первого запуска с пустой базой.
+Команда образа последовательно применит миграции Alembic, выполнит seed и только
+после этого запустит Uvicorn. Поэтому запуск подходит и для пустой базы.
 
 Основные параметры:
 
