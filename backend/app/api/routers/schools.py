@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.access import assign_role, find_user_teacher_in_school, require_roles, require_school_access, user_role_codes
+from app.core.enum import AuditAction, AuditEntityType
 from app.core.security import get_current_user
 from app.db.database import get_db
 from app.models.access import UserSchoolAccessModel
@@ -34,8 +35,8 @@ def create_school(
     
     db.add(AuditEventModel(
         actor_id=user.id,
-        action="create",
-        entity_type="school",
+        action=AuditAction.CREATE,
+        entity_type=AuditEntityType.SCHOOL,
         entity_id=school.id,
         school_id=school.id,
         changes={"name": school.name, "external_code": school.external_code},
@@ -100,8 +101,8 @@ def add_school_member(
     
     db.add(AuditEventModel(
         actor_id=user.id,
-        action="grant",
-        entity_type="user_school_access",
+        action=AuditAction.GRANT,
+        entity_type=AuditEntityType.USER_SCHOOL_ACCESS,
         entity_id=member.id,
         school_id=school_id,
         changes={"user_id": data.user_id, "role": data.role.value},

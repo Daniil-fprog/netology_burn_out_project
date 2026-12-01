@@ -3,6 +3,7 @@
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from app.core.enum import AuditAction, AuditEntityType
 from app.models.audit import AuditEventModel
 from app.models.base import utcnow
 from app.models.work_type import WorkTypeModel
@@ -30,7 +31,7 @@ def create_work_type(db: Session, data: WorkTypeCreate, actor_id: int) -> WorkTy
     db.add(item)
     db.flush()
     
-    db.add(AuditEventModel(actor_id=actor_id, action="create", entity_type="work_type", entity_id=item.id, changes=data.model_dump(mode="json")))
+    db.add(AuditEventModel(actor_id=actor_id, action=AuditAction.CREATE, entity_type=AuditEntityType.WORK_TYPE, entity_id=item.id, changes=data.model_dump(mode="json")))
     db.commit()
     db.refresh(item)
 
@@ -51,7 +52,7 @@ def update_work_type(db: Session, work_type_id: str, data: WorkTypeUpdate, actor
     for field, value in changes.items():
         setattr(item, field, value)
     
-    db.add(AuditEventModel(actor_id=actor_id, action="update", entity_type="work_type", entity_id=item.id, changes={"before": before, "after": data.model_dump(exclude_unset=True, mode="json")}))
+    db.add(AuditEventModel(actor_id=actor_id, action=AuditAction.UPDATE, entity_type=AuditEntityType.WORK_TYPE, entity_id=item.id, changes={"before": before, "after": data.model_dump(exclude_unset=True, mode="json")}))
     db.commit()
     db.refresh(item)
     
@@ -66,7 +67,7 @@ def archive_work_type(db: Session, work_type_id: str, actor_id: int) -> WorkType
         raise HTTPException(status_code=404, detail="Тип работы не найден")
     item.is_active = False
     item.archived_at = utcnow()
-    db.add(AuditEventModel(actor_id=actor_id, action="archive", entity_type="work_type", entity_id=item.id, changes={"is_active": False}))
+    db.add(AuditEventModel(actor_id=actor_id, action=AuditAction.ARCHIVE, entity_type=AuditEntityType.WORK_TYPE, entity_id=item.id, changes={"is_active": False}))
     db.commit()
     db.refresh(item)
     return item

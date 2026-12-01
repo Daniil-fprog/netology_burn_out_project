@@ -17,6 +17,7 @@ from app.core.access import (
     require_own_teacher,
     get_teacher_id_filter,
 )
+from app.core.enum import AuditAction, AuditEntityType
 from app.db.database import get_db
 from app.models.audit import AuditEventModel
 from app.models.teacher import TeacherModel
@@ -161,8 +162,8 @@ def create_daily_log(
     db.add(
         AuditEventModel(
             actor_id=user.id,
-            action="create",
-            entity_type="workload_daily_logs",
+            action=AuditAction.CREATE,
+            entity_type=AuditEntityType.WORKLOAD_DAILY_LOGS,
             entity_id=log.id,
             school_id=school_id,
             changes={"work_date": str(log.work_date), "entries": len(data.entries)},
@@ -253,8 +254,8 @@ def patch_actual(
     db.add(
         AuditEventModel(
             actor_id=user.id,
-            action="update",
-            entity_type="workload_daily_logs",
+            action=AuditAction.UPDATE,
+            entity_type=AuditEntityType.WORKLOAD_DAILY_LOGS,
             entity_id=log.id,
             school_id=school_id,
             changes={"old": old, "fields": list(data.model_fields_set)},

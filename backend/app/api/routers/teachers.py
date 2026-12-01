@@ -8,6 +8,7 @@ from app.core.access import (
     get_teacher_id_filter,
     require_school_access,
 )
+from app.core.enum import AuditAction, AuditEntityType
 from app.core.security import get_current_user
 from app.db.database import get_db
 from app.models.audit import AuditEventModel
@@ -60,8 +61,8 @@ def create_teacher(
     db.add(
         AuditEventModel(
             actor_id=user.id,
-            action="create",
-            entity_type="teacher",
+            action=AuditAction.CREATE,
+            entity_type=AuditEntityType.TEACHER,
             entity_id=teacher.id,
             school_id=school_id,
             changes={

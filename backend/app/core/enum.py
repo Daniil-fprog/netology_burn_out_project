@@ -52,3 +52,24 @@ class SurveyResponseStatus(str, Enum):
     DRAFT = "draft"
     APPROVED = "approved"
     DEACTIVATED = "deactivated"
+
+
+class AuditAction(str, Enum):
+    CREATE = "create"
+    UPDATE = "update"
+    ARCHIVE = "archive"
+    GRANT = "grant"
+    APPROVE = "approve"
+    DEACTIVATE = "deactivate"
+    CORRECT = "correct"
+    EXPORT = "export"
+
+
+class AuditEntityType(str, Enum):
+    SCHOOL = "school"
+    TEACHER = "teacher"
+    USER_SCHOOL_ACCESS = "user_school_access"
+    WORK_TYPE = "work_type"
+    WORKLOAD_DAILY_LOGS = "workload_daily_logs"
+    SURVEY_RESPONSE = "survey_response"
+    SURVEYS = "surveys"

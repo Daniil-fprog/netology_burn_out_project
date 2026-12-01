@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
-from app.core.enum import RoleCode
+from app.core.enum import AuditAction, AuditEntityType, RoleCode
 from app.core.security import get_current_user
 from app.core.access import (
     SURVEY_ROLES,
@@ -251,20 +251,20 @@ def approve_response(
             )
         item.status = "approved"
         item.approved_at = datetime.now(timezone.utc)
-        action = "approve"
+        action = AuditAction.APPROVE
     else:
         require_school_access(db, user.id, school_id, {RoleCode.SYSTEM_ADMIN})
         item = get_response(db, school_id, response_id)
         if item.status == "deactivated":
             return response_dict(item, True)
         item.status = "deactivated"
-        action = "deactivate"
+        action = AuditAction.DEACTIVATE
 
     db.add(
         AuditEventModel(
             actor_id=user.id,
             action=action,
-            entity_type="survey_response",
+            entity_type=AuditEntityType.SURVEY_RESPONSE,
             entity_id=item.id,
             school_id=school_id,
             changes={"status": data.status},
@@ -304,8 +304,8 @@ def correct_response(
     db.add(
         AuditEventModel(
             actor_id=user.id,
-            action="correct",
-            entity_type="survey_response",
+            action=AuditAction.CORRECT,
+            entity_type=AuditEntityType.SURVEY_RESPONSE,
             entity_id=item.id,
             school_id=school_id,
             changes={
@@ -440,8 +440,8 @@ def export_surveys(
     db.add(
         AuditEventModel(
             actor_id=user.id,
-            action="export",
-            entity_type="surveys",
+            action=AuditAction.EXPORT,
+            entity_type=AuditEntityType.SURVEYS,
             school_id=school_id,
             purpose=report,
             changes={"format": format, "rows": len(rows)},
