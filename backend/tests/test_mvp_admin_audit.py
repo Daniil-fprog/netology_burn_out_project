@@ -4,6 +4,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.core.access import require_own_teacher
+from app.core.enum import AuditAction, AuditEntityType, RoleCode
 from app.models import (
     AuditEventModel,
     RoleModel,
@@ -14,7 +15,7 @@ from app.models import (
 )
 
 
-def assign_role(db, user_id: int, code: str) -> None:
+def assign_role(db, user_id: int, code: RoleCode) -> None:
     role = RoleModel(code=code, name=code)
     db.add(role)
     db.flush()
@@ -29,8 +30,8 @@ def test_system_admin_has_global_school_access_and_actions_are_audited(
     other_user,
     auth_headers,
 ):
-    assign_role(db_session, test_user.id, "system_admin")
-    db_session.add(RoleModel(code="teacher", name="teacher"))
+    assign_role(db_session, test_user.id, RoleCode.SYSTEM_ADMIN)
+    db_session.add(RoleModel(code=RoleCode.TEACHER, name=RoleCode.TEACHER))
     db_session.commit()
 
     school_response = client.post(
@@ -81,15 +82,15 @@ def test_system_admin_has_global_school_access_and_actions_are_audited(
     access_response = client.post(
         f"/api/v1/schools/{school_id}/members",
         headers=auth_headers,
-        json={"user_id": other_user.id, "role": "teacher"},
+        json={"user_id": other_user.id, "role": RoleCode.TEACHER.value},
     )
     assert access_response.status_code == 201
 
     events = db_session.query(AuditEventModel).order_by(AuditEventModel.changed_at).all()
     assert [(event.action, event.entity_type) for event in events] == [
-        ("create", "school"),
-        ("create", "teacher"),
-        ("grant", "user_school_access"),
+        (AuditAction.CREATE, AuditEntityType.SCHOOL),
+        (AuditAction.CREATE, AuditEntityType.TEACHER),
+        (AuditAction.GRANT, AuditEntityType.USER_SCHOOL_ACCESS),
     ]
     assert all(event.actor_id == test_user.id for event in events)
     assert all(event.school_id == school_id for event in events)
@@ -125,12 +126,12 @@ def test_work_type_directory_is_readable_by_all_authenticated_users_but_editable
     }
     assert client.post("/api/v1/work-types", headers=auth_headers, json=payload).status_code == 403
 
-    assign_role(db_session, test_user.id, "system_admin")
+    assign_role(db_session, test_user.id, RoleCode.SYSTEM_ADMIN)
     assert client.post("/api/v1/work-types", headers=auth_headers, json=payload).status_code == 201
 
 
 def test_require_own_teacher_rejects_inactive_profile(db_session, test_user):
-    assign_role(db_session, test_user.id, "teacher")
+    assign_role(db_session, test_user.id, RoleCode.TEACHER)
     school = SchoolModel(name="Школа с неактивным преподавателем")
     db_session.add(school)
     db_session.flush()

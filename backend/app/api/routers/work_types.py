@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.access import user_role_codes
+from app.core.enum import RoleCode
 from app.core.security import get_current_user
 from app.db.database import get_db
 from app.models.user import UserModel
@@ -17,7 +18,7 @@ from app.services.work_type_service import (
 
 
 router = APIRouter(tags=["Work types"])
-WORK_TYPE_EDITOR_ROLES = {"system_admin"}
+WORK_TYPE_EDITOR_ROLES = {RoleCode.SYSTEM_ADMIN}
 
 
 @router.get("/work-types", response_model=list[WorkTypeOut])

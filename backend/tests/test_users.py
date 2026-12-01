@@ -6,6 +6,7 @@ from sqlalchemy.orm import sessionmaker
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core.enum import RoleCode
 from app.core.security import hash_password
 from app.db.database import get_db, Base
 from app.main import app
@@ -88,7 +89,10 @@ def admin_headers(client, test_user_data, auth_headers):
     """Назначает текущему пользователю глобальную роль system_admin."""
     db = TestingSessionLocal()
     user = db.query(UserModel).filter_by(login=test_user_data["login"]).one()
-    role = RoleModel(code="system_admin", name="Системный администратор")
+    role = RoleModel(
+        code=RoleCode.SYSTEM_ADMIN,
+        name="Системный администратор",
+    )
     db.add(role)
     db.flush()
     db.add(UserRoleModel(user_id=user.id, role_id=role.id))

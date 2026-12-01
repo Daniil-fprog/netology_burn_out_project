@@ -17,7 +17,7 @@ from app.core.access import (
     require_own_teacher,
     get_teacher_id_filter,
 )
-from app.core.enum import AuditAction, AuditEntityType
+from app.core.enum import AuditAction, AuditEntityType, DailyLogStatus, RoleCode
 from app.db.database import get_db
 from app.models.audit import AuditEventModel
 from app.models.teacher import TeacherModel
@@ -90,7 +90,9 @@ def daily(
                 ),
                 "observed_days": len(rows),
                 "completed_days": sum(
-                    1 for row in rows if row["actual"]["status"] == "completed"
+                    1
+                    for row in rows
+                    if row["actual"]["status"] == DailyLogStatus.COMPLETED
                 ),
             },
         }
@@ -107,7 +109,7 @@ def create_daily_log(
 ):
     """Создаёт дневной журнал фактической нагрузки текущего преподавателя."""
 
-    require_school_access(db, user.id, school_id, {"teacher"})
+    require_school_access(db, user.id, school_id, {RoleCode.TEACHER})
     teacher = require_own_teacher(db, user.id, school_id)
 
     if data.teacher_id != teacher.id:
@@ -143,8 +145,14 @@ def create_daily_log(
         day_type=data.day_type,
         status=data.status,
         comment=data.comment,
-        completed_at=datetime.now(timezone.utc) if data.status == "completed" else None,
-        completed_by=user.id if data.status == "completed" else None,
+        completed_at=(
+            datetime.now(timezone.utc)
+            if data.status == DailyLogStatus.COMPLETED
+            else None
+        ),
+        completed_by=(
+            user.id if data.status == DailyLogStatus.COMPLETED else None
+        ),
     )
     db.add(log)
     db.flush()
@@ -186,7 +194,7 @@ def patch_actual(
 ):
     """Изменяет собственный дневной журнал, его работы и состояние завершения."""
 
-    require_school_access(db, user.id, school_id, {"teacher"})
+    require_school_access(db, user.id, school_id, {RoleCode.TEACHER})
 
     own_teacher = require_own_teacher(db, user.id, school_id)
 
@@ -244,7 +252,7 @@ def patch_actual(
                 )
             )
 
-    if log.status == "completed":
+    if log.status == DailyLogStatus.COMPLETED:
         log.completed_at = datetime.now(timezone.utc)
         log.completed_by = user.id
     else:

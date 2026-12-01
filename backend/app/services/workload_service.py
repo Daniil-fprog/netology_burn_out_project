@@ -1,7 +1,7 @@
 from datetime import timedelta
 from decimal import Decimal
 
-from app.core.enum import WorkTypeCode
+from app.core.enum import DailyLogStatus, WorkLocation, WorkTypeCode
 from app.models.teacher import TeacherModel
 from app.models.workload import ActualWorkEntryModel, DailyWorkLogModel
 
@@ -31,7 +31,7 @@ def daily_dict(teacher: TeacherModel, actual_log: DailyWorkLogModel) -> dict:
         (
             Decimal(entry.duration_hours)
             for entry in actual_entries
-            if entry.location == "school"
+            if entry.location == WorkLocation.SCHOOL
         ),
         Decimal("0"),
     )
@@ -39,7 +39,7 @@ def daily_dict(teacher: TeacherModel, actual_log: DailyWorkLogModel) -> dict:
         (
             Decimal(entry.duration_hours)
             for entry in actual_entries
-            if entry.location == "home"
+            if entry.location == WorkLocation.HOME
         ),
         Decimal("0"),
     )
@@ -58,7 +58,7 @@ def daily_dict(teacher: TeacherModel, actual_log: DailyWorkLogModel) -> dict:
             "id": actual_log.id,
             "status": actual_log.status,
             "total_hours": num(actual_total),
-            "total_complete": actual_log.status == "completed",
+            "total_complete": actual_log.status == DailyLogStatus.COMPLETED,
             "entries": [
                 {
                     "id": entry.id,

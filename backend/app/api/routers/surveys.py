@@ -7,7 +7,13 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
-from app.core.enum import AuditAction, AuditEntityType, RoleCode
+from app.core.enum import (
+    AuditAction,
+    AuditEntityType,
+    RoleCode,
+    SurveyResponseStatus,
+    SurveyTemplateStatus,
+)
 from app.core.security import get_current_user
 from app.core.access import (
     SURVEY_ROLES,
@@ -61,7 +67,7 @@ def list_surveys(
     require_school_access(db, user.id, school_id, SURVEY_ROLES)
     rows = (
         db.query(SurveyTemplateModel)
-        .filter_by(status="published", is_current=True)
+        .filter_by(status=SurveyTemplateStatus.PUBLISHED, is_current=True)
         .order_by(SurveyTemplateModel.code)
         .all()
     )
@@ -138,7 +144,7 @@ def create_response(
 ):
     """Одним запросом создаёт черновик прохождения и сохраняет все его ответы."""
 
-    require_school_access(db, user.id, school_id, {"teacher"})
+    require_school_access(db, user.id, school_id, {RoleCode.TEACHER})
     teacher = require_own_teacher(db, user.id, school_id)
     teacher_id = teacher.id
     template = get_template(db, data.survey_code, data.survey_version)
@@ -176,7 +182,11 @@ def create_response(
             period_start=data.period_start,
             period_end=data.period_end,
         )
-        .filter(SurveyResponseModel.status.in_(["draft", "approved"]))
+        .filter(
+            SurveyResponseModel.status.in_(
+                [SurveyResponseStatus.DRAFT, SurveyResponseStatus.APPROVED]
+            )
+        )
         .first()
     )
     if conflict:
@@ -200,7 +210,7 @@ def create_response(
         period_start=data.period_start,
         period_end=data.period_end,
         comment_reference_date=comment_date,
-        status="draft",
+        status=SurveyResponseStatus.DRAFT,
         source=data.source,
         consent_given=True,
         consented_at=consented_at,
@@ -238,26 +248,26 @@ def approve_response(
 ):
     """Меняет статус на approved для владельца или на deactivated для администратора."""
 
-    if data.status == "approved":
+    if data.status == SurveyResponseStatus.APPROVED:
         require_school_access(db, user.id, school_id, {RoleCode.TEACHER})
         own_teacher = require_own_teacher(db, user.id, school_id)
         item = get_response(db, school_id, response_id)
         if item.teacher_id != own_teacher.id:
             raise HTTPException(status_code=404, detail="Ответ не найден")
-        if item.status != "draft":
+        if item.status != SurveyResponseStatus.DRAFT:
             raise HTTPException(
                 status_code=409,
                 detail="Подтвердить можно только черновик",
             )
-        item.status = "approved"
+        item.status = SurveyResponseStatus.APPROVED
         item.approved_at = datetime.now(timezone.utc)
         action = AuditAction.APPROVE
     else:
         require_school_access(db, user.id, school_id, {RoleCode.SYSTEM_ADMIN})
         item = get_response(db, school_id, response_id)
-        if item.status == "deactivated":
+        if item.status == SurveyResponseStatus.DEACTIVATED:
             return response_dict(item, True)
-        item.status = "deactivated"
+        item.status = SurveyResponseStatus.DEACTIVATED
         action = AuditAction.DEACTIVATE
 
     db.add(
@@ -285,12 +295,12 @@ def correct_response(
 ):
     """Изменяет ответы непринятого опроса и фиксирует изменение в аудите."""
 
-    require_school_access(db, user.id, school_id, {"teacher"})
+    require_school_access(db, user.id, school_id, {RoleCode.TEACHER})
     own_teacher = require_own_teacher(db, user.id, school_id)
     item = get_response(db, school_id, response_id)
     if item.teacher_id != own_teacher.id:
         raise HTTPException(status_code=404, detail="Ответ не найден")
-    if item.status != "draft":
+    if item.status != SurveyResponseStatus.DRAFT:
         raise HTTPException(
             status_code=409,
             detail="Исправлять можно только черновик опроса",
@@ -410,10 +420,18 @@ def export_surveys(
 ):
     """Выгружает псевдонимизированные ответы и встроенное согласие в JSON, CSV или XLSX."""
 
-    require_school_access(db, user.id, school_id, {"head", "group_head"})
+    require_school_access(
+        db,
+        user.id,
+        school_id,
+        {RoleCode.HEAD, RoleCode.GROUP_HEAD},
+    )
     if date_from is not None and date_to is not None and date_from > date_to:
         raise HTTPException(status_code=422, detail="date_from позже date_to")
-    q = db.query(SurveyResponseModel).filter_by(school_id=school_id, status="approved")
+    q = db.query(SurveyResponseModel).filter_by(
+        school_id=school_id,
+        status=SurveyResponseStatus.APPROVED,
+    )
     if date_from:
         q = q.filter(SurveyResponseModel.assessment_date >= date_from)
     if date_to:

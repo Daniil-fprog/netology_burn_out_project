@@ -14,6 +14,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import relationship
 
+from app.core.enum import DailyLogStatus
 from app.db.database import Base
 from app.models.base import TimestampMixin, new_uuid
 
@@ -31,7 +32,7 @@ class DailyWorkLogModel(TimestampMixin, Base):
     teacher_id = Column(String(36), ForeignKey("teachers.id", ondelete="RESTRICT"), nullable=False, index=True)
     work_date = Column(Date, nullable=False, index=True)
     day_type = Column(String(40), nullable=False)
-    status = Column(String(20), nullable=False, default="not_started")
+    status = Column(String(20), nullable=False, default=DailyLogStatus.NOT_STARTED)
     comment = Column(Text)
     completed_at = Column(DateTime(timezone=True))
     completed_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"))

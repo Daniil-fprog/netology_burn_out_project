@@ -8,7 +8,7 @@ from app.core.access import (
     get_teacher_id_filter,
     require_school_access,
 )
-from app.core.enum import AuditAction, AuditEntityType
+from app.core.enum import AuditAction, AuditEntityType, RoleCode
 from app.core.security import get_current_user
 from app.db.database import get_db
 from app.models.audit import AuditEventModel
@@ -30,7 +30,7 @@ def create_teacher(
 ):
     """Создаёт в школе профиль преподавателя и при необходимости связывает его с пользователем."""
 
-    require_school_access(db, user.id, school_id, {"system_admin"})
+    require_school_access(db, user.id, school_id, {RoleCode.SYSTEM_ADMIN})
 
     if (
         db.query(TeacherModel)
@@ -100,7 +100,7 @@ def list_teachers(
         db,
         user.id,
         school_id,
-        TEACHER_DIRECTORY_ROLES | {"teacher"},
+        TEACHER_DIRECTORY_ROLES | {RoleCode.TEACHER},
     )
 
     query = db.query(TeacherModel).filter_by(school_id=school_id)

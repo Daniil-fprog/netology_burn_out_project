@@ -11,6 +11,7 @@ from app.core.config import (
     NLP_QUEUE_NAME,
     REDIS_URL,
 )
+from app.core.enum import SurveyNLPAnalysisStatus, SurveyQuestionType
 from app.db.database import engine
 from app.models import SurveyAnswerModel, SurveyNLPAnalysisModel, SurveyResponseModel
 from app.services.sentiment_service import (
@@ -34,7 +35,11 @@ def create_text_analysis_task(
     """Создаёт отложенную задачу анализа для непустого развёрнутого ответа."""
 
     text = answer.value_jsonb
-    if answer.question.type != "long_text" or not isinstance(text, str) or not text.strip():
+    if (
+        answer.question.type != SurveyQuestionType.LONG_TEXT
+        or not isinstance(text, str)
+        or not text.strip()
+    ):
         return None
 
     db.query(SurveyNLPAnalysisModel).filter_by(
@@ -46,7 +51,7 @@ def create_text_analysis_task(
     analysis = SurveyNLPAnalysisModel(
         response_id=response.id,
         answer_id=answer.id,
-        status="pending",
+        status=SurveyNLPAnalysisStatus.PENDING,
         model_name=MODEL_NAME,
         model_version=MODEL_VERSION,
         preprocessing_version=PREPROCESSING_VERSION,
@@ -72,12 +77,12 @@ def process_text_analysis_task(
             db.query(SurveyNLPAnalysisModel)
             .filter(
                 SurveyNLPAnalysisModel.id == analysis_id,
-                SurveyNLPAnalysisModel.status == "pending",
+                SurveyNLPAnalysisModel.status == SurveyNLPAnalysisStatus.PENDING,
                 SurveyNLPAnalysisModel.stale.is_(False),
             )
             .update(
                 {
-                    "status": "processing",
+                    "status": SurveyNLPAnalysisStatus.PROCESSING,
                     "attempt_count": SurveyNLPAnalysisModel.attempt_count + 1,
                     "updated_at": claimed_at,
                 },
@@ -91,7 +96,7 @@ def process_text_analysis_task(
         analysis = db.get(SurveyNLPAnalysisModel, analysis_id)
         text = analysis.answer.value_jsonb
         if not isinstance(text, str) or not text.strip():
-            analysis.status = "failed"
+            analysis.status = SurveyNLPAnalysisStatus.FAILED
             analysis.error_code = "EmptyText"
             db.commit()
             return
@@ -103,7 +108,7 @@ def process_text_analysis_task(
         if analysis.stale:
             return
         analysis.result_jsonb = result
-        analysis.status = "completed"
+        analysis.status = SurveyNLPAnalysisStatus.COMPLETED
         analysis.error_code = None
         analysis.analyzed_at = datetime.now(timezone.utc)
         db.commit()
@@ -111,7 +116,7 @@ def process_text_analysis_task(
         db.rollback()
         analysis = db.get(SurveyNLPAnalysisModel, analysis_id)
         if analysis is not None and not analysis.stale:
-            analysis.status = "failed"
+            analysis.status = SurveyNLPAnalysisStatus.FAILED
             analysis.error_code = type(exc).__name__[:80]
             db.commit()
     finally:
@@ -162,7 +167,7 @@ def resume_text_analysis_queue(db: Session) -> int:
     pending = (
         db.query(SurveyNLPAnalysisModel)
         .filter(
-            SurveyNLPAnalysisModel.status == "pending",
+            SurveyNLPAnalysisModel.status == SurveyNLPAnalysisStatus.PENDING,
             SurveyNLPAnalysisModel.stale.is_(False),
         )
         .all()
@@ -170,14 +175,14 @@ def resume_text_analysis_queue(db: Session) -> int:
     expired = (
         db.query(SurveyNLPAnalysisModel)
         .filter(
-            SurveyNLPAnalysisModel.status == "processing",
+            SurveyNLPAnalysisModel.status == SurveyNLPAnalysisStatus.PROCESSING,
             SurveyNLPAnalysisModel.stale.is_(False),
             SurveyNLPAnalysisModel.updated_at < processing_deadline,
         )
         .all()
     )
     for analysis in expired:
-        analysis.status = "pending"
+        analysis.status = SurveyNLPAnalysisStatus.PENDING
     db.commit()
 
     analyses = [*pending, *expired]

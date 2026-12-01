@@ -18,6 +18,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import relationship
 
+from app.core.enum import SurveyNLPAnalysisStatus, SurveyTemplateStatus
 from app.db.database import Base
 from app.models.base import TimestampMixin, new_uuid, utcnow
 
@@ -38,7 +39,7 @@ class SurveyTemplateModel(TimestampMixin, Base):
     locale = Column(String(12), nullable=False, default="ru-RU")
     definition_jsonb = Column(JSON, nullable=False)
     content_hash = Column(String(64), nullable=False)
-    status = Column(String(20), nullable=False, default="draft")
+    status = Column(String(20), nullable=False, default=SurveyTemplateStatus.DRAFT)
     is_current = Column(Boolean, nullable=True)
     published_at = Column(DateTime(timezone=True))
 
@@ -171,7 +172,11 @@ class SurveyNLPAnalysisModel(Base):
         nullable=False,
         index=True,
     )
-    status = Column(String(20), nullable=False, default="processing")
+    status = Column(
+        String(20),
+        nullable=False,
+        default=SurveyNLPAnalysisStatus.PROCESSING,
+    )
     model_name = Column(String(100), nullable=False)
     model_version = Column(String(50), nullable=False)
     preprocessing_version = Column(String(50), nullable=False)

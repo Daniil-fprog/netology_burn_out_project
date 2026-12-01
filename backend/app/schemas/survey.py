@@ -5,7 +5,14 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from app.core.enum import SurveyCadence, SurveyResponseStatus
+from app.core.enum import (
+    SurveyCadence,
+    SurveyNLPAnalysisStatus,
+    SurveyQuestionType,
+    SurveyResponseStatus,
+    SurveySource,
+    SurveyTemplateStatus,
+)
 from app.schemas.common import ORMModel
 
 
@@ -16,14 +23,17 @@ class SurveyResponseRequest(BaseModel):
     period_start: date
     period_end: date
     comment_reference_date: date | None = None
-    source: str = Field(default="web_form", pattern="^(web_form|mobile|api|legacy_excel)$")
+    source: SurveySource = SurveySource.WEB_FORM
     client_request_id: str | None = None
     consent_given: Literal[True]
     answers: dict[str, Any] = Field(min_length=1)
 
 
 class SurveyStatusUpdate(BaseModel):
-    status: Literal["approved", "deactivated"]
+    status: Literal[
+        SurveyResponseStatus.APPROVED,
+        SurveyResponseStatus.DEACTIVATED,
+    ]
 
 
 class SurveyCorrectionRequest(BaseModel):
@@ -40,7 +50,7 @@ class SurveyTemplateOut(ORMModel):
     locale: str
     definition_jsonb: dict[str, Any]
     content_hash: str
-    status: str
+    status: SurveyTemplateStatus
     is_current: bool | None
     published_at: datetime | None
     created_at: datetime
@@ -52,7 +62,7 @@ class SurveyQuestionOut(ORMModel):
     template_id: str
     code: str
     title: str
-    type: str
+    type: SurveyQuestionType
     position: int
     required: bool
     settings_jsonb: dict[str, Any]
@@ -72,7 +82,7 @@ class SurveyNLPAnalysisOut(ORMModel):
     id: str
     response_id: str
     answer_id: str
-    status: str
+    status: SurveyNLPAnalysisStatus
     model_name: str
     model_version: str
     preprocessing_version: str
@@ -97,7 +107,7 @@ class SurveyResponseOut(ORMModel):
     period_end: date
     comment_reference_date: date
     status: SurveyResponseStatus
-    source: str
+    source: SurveySource
     consent_given: bool
     consented_at: datetime | None
     approved_at: datetime | None

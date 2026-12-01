@@ -13,6 +13,7 @@ from app.core.access import (
     require_school_access,
     require_teacher_access,
 )
+from app.core.enum import SurveyCadence, SurveyResponseStatus
 from app.core.security import get_current_user
 from app.db.database import get_db
 from app.models import (
@@ -52,15 +53,15 @@ def completion(
     teachers = teacher_query.all()
     days = (date_to - date_from).days + 1
     expected_per_teacher = {
-        "daily": days,
-        "weekly": len(
+        SurveyCadence.DAILY: days,
+        SurveyCadence.WEEKLY: len(
             {
                 (date_from + timedelta(days=i))
                 - timedelta(days=(date_from + timedelta(days=i)).weekday())
                 for i in range(days)
             }
         ),
-        "monthly": len(
+        SurveyCadence.MONTHLY: len(
             {
                 (
                     (date_from + timedelta(days=i)).year,
@@ -72,12 +73,12 @@ def completion(
     }
     items = []
     for teacher in teachers:
-        counts = {"daily": 0, "weekly": 0, "monthly": 0}
+        counts = {cadence: 0 for cadence in SurveyCadence}
         rows = (
             db.query(SurveyResponseModel)
             .filter(
                 SurveyResponseModel.teacher_id == teacher.id,
-                SurveyResponseModel.status == "approved",
+                SurveyResponseModel.status == SurveyResponseStatus.APPROVED,
                 SurveyResponseModel.assessment_date.between(date_from, date_to),
             )
             .all()
@@ -135,7 +136,7 @@ def workload_and_wellbeing(
         .filter(
             SurveyResponseModel.teacher_id == teacher_id,
             SurveyResponseModel.assessment_date.between(date_from, date_to),
-            SurveyResponseModel.status == "approved",
+            SurveyResponseModel.status == SurveyResponseStatus.APPROVED,
         )
         .all()
     )

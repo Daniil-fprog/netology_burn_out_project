@@ -54,6 +54,31 @@ class SurveyResponseStatus(str, Enum):
     DEACTIVATED = "deactivated"
 
 
+class SurveyTemplateStatus(str, Enum):
+    DRAFT = "draft"
+    PUBLISHED = "published"
+
+
+class SurveySource(str, Enum):
+    WEB_FORM = "web_form"
+    MOBILE = "mobile"
+    API = "api"
+    LEGACY_EXCEL = "legacy_excel"
+
+
+class SurveyQuestionType(str, Enum):
+    INTEGER_SCALE = "integer_scale"
+    SINGLE_CHOICE = "single_choice"
+    LONG_TEXT = "long_text"
+
+
+class SurveyNLPAnalysisStatus(str, Enum):
+    PENDING = "pending"
+    PROCESSING = "processing"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
 class AuditAction(str, Enum):
     CREATE = "create"
     UPDATE = "update"

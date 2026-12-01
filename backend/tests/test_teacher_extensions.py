@@ -2,6 +2,17 @@ from decimal import Decimal
 from types import SimpleNamespace
 import time
 
+from app.core.enum import (
+    AuditAction,
+    AuditEntityType,
+    DailyLogStatus,
+    RoleCode,
+    SurveyNLPAnalysisStatus,
+    SurveyQuestionType,
+    SurveyResponseStatus,
+    WorkLocation,
+    WorkTypeCode,
+)
 from app.models import (
     AuditEventModel,
     RoleModel,
@@ -96,7 +107,7 @@ def test_survey_response_approve_and_admin_deactivate(
             "model_confidence": 74,
         },
     )
-    role = RoleModel(code="teacher", name="teacher")
+    role = RoleModel(code=RoleCode.TEACHER, name=RoleCode.TEACHER)
     school = SchoolModel(name="Школа с опросами")
     db_session.add_all([role, school])
     db_session.flush()
@@ -128,11 +139,11 @@ def test_survey_response_approve_and_admin_deactivate(
     )
     answers = {}
     for question in questions:
-        if question.type == "integer_scale":
+        if question.type == SurveyQuestionType.INTEGER_SCALE:
             answers[question.code] = question.settings_jsonb.get("min", 1)
-        elif question.type == "single_choice":
+        elif question.type == SurveyQuestionType.SINGLE_CHOICE:
             answers[question.code] = question.settings_jsonb["options"][0]["value"]
-        elif question.type == "long_text":
+        elif question.type == SurveyQuestionType.LONG_TEXT:
             minimum = question.settings_jsonb.get("min_length", 1)
             answers[question.code] = "Т" * max(minimum, 1)
 
@@ -170,14 +181,18 @@ def test_survey_response_approve_and_admin_deactivate(
     )
     assert create_response.status_code == 201
     response_id = create_response.json()["id"]
-    assert create_response.json()["status"] == "draft"
+    assert create_response.json()["status"] == SurveyResponseStatus.DRAFT
     assert create_response.json()["consent_given"] is True
     assert create_response.json()["consented_at"] is not None
     assert create_response.json()["approved_at"] is None
     assert create_response.json()["lock_version"] == 1
     queued_analysis = create_response.json()["text_analyses"][0]
     assert queued_analysis["question_code"] == "today_workload_feeling"
-    assert queued_analysis["status"] in {"pending", "processing", "completed"}
+    assert queued_analysis["status"] in {
+        SurveyNLPAnalysisStatus.PENDING,
+        SurveyNLPAnalysisStatus.PROCESSING,
+        SurveyNLPAnalysisStatus.COMPLETED,
+    }
 
     deadline = time.monotonic() + 2
     while time.monotonic() < deadline:
@@ -185,10 +200,10 @@ def test_survey_response_approve_and_admin_deactivate(
         stored_analysis = db_session.get(
             SurveyNLPAnalysisModel, queued_analysis["id"]
         )
-        if stored_analysis.status == "completed":
+        if stored_analysis.status == SurveyNLPAnalysisStatus.COMPLETED:
             break
         time.sleep(0.01)
-    assert stored_analysis.status == "completed"
+    assert stored_analysis.status == SurveyNLPAnalysisStatus.COMPLETED
     assert stored_analysis.result_jsonb == {
         "sentiment_label": "positive",
         "sentiment_score": 82,
@@ -235,13 +250,15 @@ def test_survey_response_approve_and_admin_deactivate(
             .filter_by(response_id=response_id, stale=False)
             .one()
         )
-        if current_analysis.status == "completed":
+        if current_analysis.status == SurveyNLPAnalysisStatus.COMPLETED:
             break
         time.sleep(0.01)
-    assert current_analysis.status == "completed"
+    assert current_analysis.status == SurveyNLPAnalysisStatus.COMPLETED
 
     correction_audit = db_session.query(AuditEventModel).filter_by(
-        entity_type="survey_response", entity_id=response_id, action="correct"
+        entity_type=AuditEntityType.SURVEY_RESPONSE,
+        entity_id=response_id,
+        action=AuditAction.CORRECT,
     ).one()
     assert correction_audit.changes == {
         "description": "Исправлена оценка усталости",
@@ -258,11 +275,11 @@ def test_survey_response_approve_and_admin_deactivate(
     approve_response = client.post(
         f"/api/v1/schools/{school.id}/survey-responses/{response_id}/approve",
         headers=auth_headers,
-        json={"status": "approved"},
+        json={"status": SurveyResponseStatus.APPROVED.value},
     )
     assert approve_response.status_code == 200
     approved = approve_response.json()
-    assert approved["status"] == "approved"
+    assert approved["status"] == SurveyResponseStatus.APPROVED
     assert approved["consent_given"] is True
     assert approved["approved_at"] is not None
     assert approved["answers"] == corrected_answers
@@ -280,11 +297,14 @@ def test_survey_response_approve_and_admin_deactivate(
     forbidden_deactivation = client.post(
         f"/api/v1/schools/{school.id}/survey-responses/{response_id}/approve",
         headers=auth_headers,
-        json={"status": "deactivated"},
+        json={"status": SurveyResponseStatus.DEACTIVATED.value},
     )
     assert forbidden_deactivation.status_code == 403
 
-    admin_role = RoleModel(code="system_admin", name="system_admin")
+    admin_role = RoleModel(
+        code=RoleCode.SYSTEM_ADMIN,
+        name=RoleCode.SYSTEM_ADMIN,
+    )
     db_session.add(admin_role)
     db_session.flush()
     db_session.add(UserRoleModel(user_id=test_user.id, role_id=admin_role.id))
@@ -300,10 +320,10 @@ def test_survey_response_approve_and_admin_deactivate(
     deactivate_response = client.post(
         f"/api/v1/schools/{school.id}/survey-responses/{response_id}/approve",
         headers=auth_headers,
-        json={"status": "deactivated"},
+        json={"status": SurveyResponseStatus.DEACTIVATED.value},
     )
     assert deactivate_response.status_code == 200
-    assert deactivate_response.json()["status"] == "deactivated"
+    assert deactivate_response.json()["status"] == SurveyResponseStatus.DEACTIVATED
 
     correction_after_deactivation = client.post(
         f"/api/v1/schools/{school.id}/survey-responses/{response_id}/corrections",
@@ -319,20 +339,22 @@ def test_survey_response_approve_and_admin_deactivate(
     )
 
     stored = db_session.query(SurveyResponseModel).filter_by(id=response_id).one()
-    assert stored.status == "deactivated"
+    assert stored.status == SurveyResponseStatus.DEACTIVATED
     audit = db_session.query(AuditEventModel).filter_by(
-        entity_type="survey_response", entity_id=response_id, action="deactivate"
+        entity_type=AuditEntityType.SURVEY_RESPONSE,
+        entity_id=response_id,
+        action=AuditAction.DEACTIVATE,
     ).one()
-    assert audit.changes["status"] == "deactivated"
+    assert audit.changes["status"] == SurveyResponseStatus.DEACTIVATED
 
 
 def test_daily_workload_returns_one_date_or_period_report(
     client, db_session, test_user, auth_headers
 ):
-    role = RoleModel(code="teacher", name="teacher")
+    role = RoleModel(code=RoleCode.TEACHER, name=RoleCode.TEACHER)
     school = SchoolModel(name="Школа с дневной нагрузкой")
     work_type = WorkTypeModel(
-        code="lessons",
+        code=WorkTypeCode.LESSONS,
         name="Уроки",
         category_group="teaching",
         complexity_weight=0.5,
@@ -362,12 +384,12 @@ def test_daily_workload_returns_one_date_or_period_report(
             "teacher_id": teacher.id,
             "work_date": "2026-11-21",
             "day_type": "Учебный день",
-            "status": "completed",
+            "status": DailyLogStatus.COMPLETED.value,
             "entries": [
                 {
                     "duration_hours": 3,
                     "work_type_id": work_type.id,
-                    "location": "school",
+                    "location": WorkLocation.SCHOOL.value,
                     "comment": "Проведены уроки",
                 }
             ],
@@ -378,7 +400,7 @@ def test_daily_workload_returns_one_date_or_period_report(
     assert created_entry["id"]
     assert created_entry["work_type_id"] == work_type.id
     assert created_entry["duration_hours"] == 3.0
-    assert created_entry["location"] == "school"
+    assert created_entry["location"] == WorkLocation.SCHOOL
     assert created_entry["comment"] == "Проведены уроки"
 
     one_day = client.get(

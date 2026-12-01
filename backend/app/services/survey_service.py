@@ -8,6 +8,11 @@ from typing import Any
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from app.core.enum import (
+    SurveyCadence,
+    SurveyQuestionType,
+    SurveyTemplateStatus,
+)
 from app.models import (
     SurveyQuestionModel,
     SurveyResponseModel,
@@ -68,7 +73,7 @@ def seed_surveys(db: Session, catalog: dict | None = None) -> dict:
             locale=definition.get("locale", "ru-RU"),
             definition_jsonb=definition,
             content_hash=digest,
-            status="published",
+            status=SurveyTemplateStatus.PUBLISHED,
             is_current=True,
             published_at=datetime.now(timezone.utc),
         )
@@ -107,7 +112,10 @@ def get_template(
 ) -> SurveyTemplateModel:
     """Возвращает опубликованный шаблон по коду и необязательной версии."""
 
-    query = db.query(SurveyTemplateModel).filter_by(code=code, status="published")
+    query = db.query(SurveyTemplateModel).filter_by(
+        code=code,
+        status=SurveyTemplateStatus.PUBLISHED,
+    )
     query = (
         query.filter_by(version=version)
         if version is not None
@@ -135,7 +143,11 @@ def get_response(
 
 
 def validate_period(
-    cadence: str, assessment: date, start: date, end: date, comment_date: date
+    cadence: SurveyCadence,
+    assessment: date,
+    start: date,
+    end: date,
+    comment_date: date,
 ) -> None:
     """Проверяет соответствие дат дневной, недельной или месячной периодичности."""
 
@@ -146,17 +158,19 @@ def validate_period(
         )
     if start > end or assessment < start:
         raise HTTPException(status_code=422, detail="Неверный период опроса")
-    if cadence == "daily" and (start != assessment or end != assessment):
+    if cadence == SurveyCadence.DAILY and (
+        start != assessment or end != assessment
+    ):
         raise HTTPException(
             status_code=422, detail="Дневной период должен равняться assessment_date"
         )
-    if cadence == "weekly" and (
+    if cadence == SurveyCadence.WEEKLY and (
         start.weekday() != 0 or end != start + timedelta(days=6)
     ):
         raise HTTPException(
             status_code=422, detail="Недельный период: понедельник–воскресенье"
         )
-    if cadence == "monthly" and (
+    if cadence == SurveyCadence.MONTHLY and (
         start.day != 1
         or end != date(start.year, start.month, monthrange(start.year, start.month)[1])
     ):
@@ -188,7 +202,7 @@ def validate_answers(
     result = {}
     for code, value in answers.items():
         q, settings = by_code[code], by_code[code].settings_jsonb
-        if q.type == "integer_scale":
+        if q.type == SurveyQuestionType.INTEGER_SCALE:
             if isinstance(value, bool) or not isinstance(value, int):
                 raise HTTPException(
                     status_code=422, detail=f"{code}: ожидается целое число"
@@ -201,13 +215,13 @@ def validate_answers(
                 raise HTTPException(
                     status_code=422, detail=f"{code}: значение вне шкалы"
                 )
-        elif q.type == "single_choice":
+        elif q.type == SurveyQuestionType.SINGLE_CHOICE:
             allowed = {o["value"] for o in settings.get("options", [])}
             if not isinstance(value, str) or value not in allowed:
                 raise HTTPException(
                     status_code=422, detail=f"{code}: недопустимый вариант"
                 )
-        elif q.type == "long_text":
+        elif q.type == SurveyQuestionType.LONG_TEXT:
             if not isinstance(value, str):
                 raise HTTPException(status_code=422, detail=f"{code}: ожидается строка")
             value = value.strip()
@@ -228,7 +242,10 @@ def response_dict(response: SurveyResponseModel, include_comments: bool = True) 
 
     answers = {}
     for item in response.answers:
-        if not include_comments and item.question.type == "long_text":
+        if (
+            not include_comments
+            and item.question.type == SurveyQuestionType.LONG_TEXT
+        ):
             continue
         answers[item.question.code] = item.value_jsonb
     analyses = [
