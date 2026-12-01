@@ -6,11 +6,12 @@ from decimal import Decimal
 import pytest
 from pydantic import ValidationError
 
-from app.core.enum import DayType, RoleCode, WorkLocation
+from app.core.enum import DayType, RoleCode, SurveyCadence, WorkLocation
 from app.db.database import Base
 from app.schemas.work_type import WorkTypeCreate
 from app.schemas.survey import SurveyResponseRequest
 from app.schemas.workload import ActualWorkEntryCreate, DailyWorkLogCreate
+from app.services.survey_service import calculate_survey_period
 
 
 def test_required_domain_tables_are_registered():
@@ -98,9 +99,33 @@ def test_survey_creation_requires_embedded_consent():
     with pytest.raises(ValidationError):
         SurveyResponseRequest(
             survey_code="daily_checkin",
-            assessment_date=date(2026, 11, 18),
-            period_start=date(2026, 11, 18),
-            period_end=date(2026, 11, 18),
             consent_given=False,
             answers={"fatigue_score": 3},
         )
+
+
+def test_survey_creation_rejects_client_supplied_dates():
+    with pytest.raises(ValidationError):
+        SurveyResponseRequest(
+            survey_code="daily_checkin",
+            assessment_date=date(2026, 11, 18),
+            consent_given=True,
+            answers={"fatigue_score": 3},
+        )
+
+
+def test_survey_period_is_calculated_from_cadence_and_current_date():
+    assessment_date = date(2026, 12, 3)
+
+    assert calculate_survey_period(
+        SurveyCadence.DAILY,
+        assessment_date,
+    ) == (date(2026, 12, 3), date(2026, 12, 3))
+    assert calculate_survey_period(
+        SurveyCadence.WEEKLY,
+        assessment_date,
+    ) == (date(2026, 11, 30), date(2026, 12, 6))
+    assert calculate_survey_period(
+        SurveyCadence.MONTHLY,
+        assessment_date,
+    ) == (date(2026, 12, 1), date(2026, 12, 31))

@@ -22,6 +22,7 @@ from app.core.access import (
     require_teacher_access,
     find_user_teacher_in_school,
     get_teacher_id_filter,
+    user_role_codes,
 )
 from app.db.database import get_db
 from app.models.audit import AuditEventModel
@@ -43,7 +44,8 @@ from app.services.survey_service import (
     response_dict,
     seed_surveys,
     validate_answers,
-    validate_period,
+    calculate_survey_period,
+    current_local_date,
 )
 from app.services.text_analysis_service import (
     create_text_analysis_task,
@@ -62,15 +64,20 @@ def list_surveys(
     db: Session = Depends(get_db),
     user: UserModel = Depends(get_current_user),
 ):
-    """Возвращает актуальные опубликованные опросы, доступные пользователю в школе."""
+    """Возвращает доступные шаблоны с учётом роли пользователя."""
 
     require_school_access(db, user.id, school_id, SURVEY_ROLES)
-    rows = (
-        db.query(SurveyTemplateModel)
-        .filter_by(status=SurveyTemplateStatus.PUBLISHED, is_current=True)
-        .order_by(SurveyTemplateModel.code)
-        .all()
-    )
+    is_system_admin = RoleCode.SYSTEM_ADMIN in user_role_codes(db, user.id)
+    query = db.query(SurveyTemplateModel)
+    if not is_system_admin:
+        query = query.filter_by(
+            status=SurveyTemplateStatus.PUBLISHED,
+            is_current=True,
+        )
+    rows = query.order_by(
+        SurveyTemplateModel.code,
+        SurveyTemplateModel.version,
+    ).all()
     return [
         {
             "code": x.code,
@@ -78,6 +85,8 @@ def list_surveys(
             "title": x.title,
             "cadence": x.cadence,
             "estimated_minutes": x.estimated_minutes,
+            "status": x.status,
+            "is_current": x.is_current,
         }
         for x in rows
     ]
@@ -90,7 +99,7 @@ def survey(
     db: Session = Depends(get_db),
     user: UserModel = Depends(get_current_user),
 ):
-    """Возвращает полное описание текущей опубликованной версии опроса."""
+    """Возвращает текущую опубликованную версию шаблона."""
 
     require_school_access(db, user.id, school_id, SURVEY_ROLES)
     return get_template(db, code).definition_jsonb
@@ -104,10 +113,16 @@ def survey_version(
     db: Session = Depends(get_db),
     user: UserModel = Depends(get_current_user),
 ):
-    """Возвращает полное описание конкретной опубликованной версии опроса."""
+    """Возвращает конкретную версию шаблона с учётом роли пользователя."""
 
     require_school_access(db, user.id, school_id, SURVEY_ROLES)
-    return get_template(db, code, version).definition_jsonb
+    is_system_admin = RoleCode.SYSTEM_ADMIN in user_role_codes(db, user.id)
+    return get_template(
+        db,
+        code,
+        version,
+        include_all_statuses=is_system_admin,
+    ).definition_jsonb
 
 
 @router.post("/schools/{school_id}/surveys/templates/import")
@@ -148,13 +163,10 @@ def create_response(
     teacher = require_own_teacher(db, user.id, school_id)
     teacher_id = teacher.id
     template = get_template(db, data.survey_code, data.survey_version)
-    comment_date = data.comment_reference_date or data.assessment_date
-    validate_period(
+    assessment_date = current_local_date()
+    period_start, period_end = calculate_survey_period(
         template.cadence,
-        data.assessment_date,
-        data.period_start,
-        data.period_end,
-        comment_date,
+        assessment_date,
     )
     if data.client_request_id:
         existing = (
@@ -179,8 +191,8 @@ def create_response(
         .filter_by(
             teacher_id=teacher_id,
             cadence=template.cadence,
-            period_start=data.period_start,
-            period_end=data.period_end,
+            period_start=period_start,
+            period_end=period_end,
         )
         .filter(
             SurveyResponseModel.status.in_(
@@ -206,10 +218,10 @@ def create_response(
         teacher_id=teacher_id,
         template_id=template.id,
         cadence=template.cadence,
-        assessment_date=data.assessment_date,
-        period_start=data.period_start,
-        period_end=data.period_end,
-        comment_reference_date=comment_date,
+        assessment_date=assessment_date,
+        period_start=period_start,
+        period_end=period_end,
+        comment_reference_date=assessment_date,
         status=SurveyResponseStatus.DRAFT,
         source=data.source,
         consent_given=True,

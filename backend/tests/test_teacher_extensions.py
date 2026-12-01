@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
 import time
@@ -10,6 +11,7 @@ from app.core.enum import (
     SurveyNLPAnalysisStatus,
     SurveyQuestionType,
     SurveyResponseStatus,
+    SurveyTemplateStatus,
     WorkLocation,
     WorkTypeCode,
 )
@@ -96,6 +98,11 @@ def test_text_analysis_task_is_enqueued_in_redis(monkeypatch):
 def test_survey_response_approve_and_admin_deactivate(
     client, db_session, test_user, auth_headers, monkeypatch
 ):
+    assessment_date = date(2026, 11, 18)
+    monkeypatch.setattr(
+        "app.api.routers.surveys.current_local_date",
+        lambda: assessment_date,
+    )
     monkeypatch.setattr(
         "app.api.routers.surveys.enqueue_text_analysis",
         lambda analysis_id: process_text_analysis_task(
@@ -136,6 +143,32 @@ def test_survey_response_approve_and_admin_deactivate(
     db_session.commit()
     seed_surveys(db_session)
 
+    weekly_template = db_session.query(SurveyTemplateModel).filter_by(
+        code="weekly_reflection"
+    ).one()
+    weekly_template.status = SurveyTemplateStatus.DRAFT
+    db_session.commit()
+
+    available_surveys = client.get(
+        f"/api/v1/schools/{school.id}/surveys",
+        headers=auth_headers,
+    )
+    assert available_surveys.status_code == 200
+    assert {
+        template["code"] for template in available_surveys.json()
+    } == {"daily_checkin", "monthly_wellbeing"}
+    assert client.get(
+        f"/api/v1/schools/{school.id}/surveys/weekly_reflection",
+        headers=auth_headers,
+    ).status_code == 404
+    assert client.get(
+        f"/api/v1/schools/{school.id}/surveys/weekly_reflection/versions/1.0.0",
+        headers=auth_headers,
+    ).status_code == 404
+
+    weekly_template.status = SurveyTemplateStatus.PUBLISHED
+    db_session.commit()
+
     template = db_session.query(SurveyTemplateModel).filter_by(
         code="daily_checkin", version="1.0.0"
     ).one()
@@ -158,10 +191,6 @@ def test_survey_response_approve_and_admin_deactivate(
     payload = {
         "survey_code": "daily_checkin",
         "survey_version": "1.0.0",
-        "assessment_date": "2026-11-18",
-        "period_start": "2026-11-18",
-        "period_end": "2026-11-18",
-        "comment_reference_date": "2026-11-18",
         "consent_given": True,
         "answers": {"fatigue_score": 3},
     }
@@ -190,6 +219,10 @@ def test_survey_response_approve_and_admin_deactivate(
     assert create_response.status_code == 201
     response_id = create_response.json()["id"]
     assert create_response.json()["status"] == SurveyResponseStatus.DRAFT
+    assert create_response.json()["assessment_date"] == "2026-11-18"
+    assert create_response.json()["period_start"] == "2026-11-18"
+    assert create_response.json()["period_end"] == "2026-11-18"
+    assert create_response.json()["comment_reference_date"] == "2026-11-18"
     assert create_response.json()["consent_given"] is True
     assert create_response.json()["consented_at"] is not None
     assert create_response.json()["approved_at"] is None

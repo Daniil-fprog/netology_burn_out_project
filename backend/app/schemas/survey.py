@@ -3,7 +3,7 @@
 from datetime import date, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.enum import (
     SurveyCadence,
@@ -17,12 +17,10 @@ from app.schemas.common import ORMModel
 
 
 class SurveyResponseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     survey_code: str
     survey_version: str | None = None
-    assessment_date: date
-    period_start: date
-    period_end: date
-    comment_reference_date: date | None = None
     source: SurveySource = SurveySource.WEB_FORM
     client_request_id: str | None = None
     consent_given: Literal[True]

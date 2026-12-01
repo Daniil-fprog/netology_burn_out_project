@@ -4,6 +4,7 @@ from calendar import monthrange
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
@@ -13,6 +14,7 @@ from app.core.enum import (
     SurveyQuestionType,
     SurveyTemplateStatus,
 )
+from app.core.config import APP_TIMEZONE
 from app.models import (
     SurveyQuestionModel,
     SurveyResponseModel,
@@ -117,14 +119,17 @@ def seed_surveys(db: Session, catalog: dict | None = None) -> dict:
 
 
 def get_template(
-    db: Session, code: str, version: str | None = None
+    db: Session,
+    code: str,
+    version: str | None = None,
+    *,
+    include_all_statuses: bool = False,
 ) -> SurveyTemplateModel:
-    """Возвращает опубликованный шаблон по коду и необязательной версии."""
+    """Возвращает шаблон по коду, версии и разрешённым статусам."""
 
-    query = db.query(SurveyTemplateModel).filter_by(
-        code=code,
-        status=SurveyTemplateStatus.PUBLISHED,
-    )
+    query = db.query(SurveyTemplateModel).filter_by(code=code)
+    if not include_all_statuses:
+        query = query.filter_by(status=SurveyTemplateStatus.PUBLISHED)
     query = (
         query.filter_by(version=version)
         if version is not None
@@ -151,42 +156,37 @@ def get_response(
     return response
 
 
-def validate_period(
-    cadence: SurveyCadence,
-    assessment: date,
-    start: date,
-    end: date,
-    comment_date: date,
-) -> None:
-    """Проверяет соответствие дат дневной, недельной или месячной периодичности."""
+def current_local_date() -> date:
+    """Возвращает текущую бизнес-дату проекта."""
 
-    if comment_date != assessment:
+    return datetime.now(ZoneInfo(APP_TIMEZONE)).date()
+
+
+def calculate_survey_period(
+    cadence: SurveyCadence | str,
+    assessment_date: date,
+) -> tuple[date, date]:
+    """Рассчитывает календарные границы периода опроса."""
+
+    try:
+        cadence = SurveyCadence(cadence)
+    except ValueError as exc:
         raise HTTPException(
             status_code=422,
-            detail="comment_reference_date должна равняться assessment_date",
-        )
-    if start > end or assessment < start:
-        raise HTTPException(status_code=422, detail="Неверный период опроса")
-    if cadence == SurveyCadence.DAILY and (
-        start != assessment or end != assessment
-    ):
-        raise HTTPException(
-            status_code=422, detail="Дневной период должен равняться assessment_date"
-        )
-    if cadence == SurveyCadence.WEEKLY and (
-        start.weekday() != 0 or end != start + timedelta(days=6)
-    ):
-        raise HTTPException(
-            status_code=422, detail="Недельный период: понедельник–воскресенье"
-        )
-    if cadence == SurveyCadence.MONTHLY and (
-        start.day != 1
-        or end != date(start.year, start.month, monthrange(start.year, start.month)[1])
-    ):
-        raise HTTPException(
-            status_code=422,
-            detail="Месячный период должен охватывать календарный месяц",
-        )
+            detail="Неизвестная периодичность опроса",
+        ) from exc
+
+    if cadence == SurveyCadence.DAILY:
+        return assessment_date, assessment_date
+    if cadence == SurveyCadence.WEEKLY:
+        period_start = assessment_date - timedelta(days=assessment_date.weekday())
+        return period_start, period_start + timedelta(days=6)
+
+    period_start = assessment_date.replace(day=1)
+    period_end = assessment_date.replace(
+        day=monthrange(assessment_date.year, assessment_date.month)[1]
+    )
+    return period_start, period_end
 
 
 def validate_answers(

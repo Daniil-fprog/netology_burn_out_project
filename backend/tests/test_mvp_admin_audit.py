@@ -4,15 +4,22 @@ import pytest
 from fastapi import HTTPException
 
 from app.core.access import require_own_teacher
-from app.core.enum import AuditAction, AuditEntityType, RoleCode
+from app.core.enum import (
+    AuditAction,
+    AuditEntityType,
+    RoleCode,
+    SurveyTemplateStatus,
+)
 from app.models import (
     AuditEventModel,
     RoleModel,
     SchoolModel,
     TeacherModel,
+    SurveyTemplateModel,
     UserRoleModel,
     UserSchoolAccessModel,
 )
+from app.services.survey_service import seed_surveys
 
 
 def assign_role(db, user_id: int, code: RoleCode) -> None:
@@ -104,6 +111,78 @@ def test_regular_user_cannot_create_school(client, auth_headers):
     )
 
     assert response.status_code == 403
+
+
+def test_system_admin_can_read_all_survey_versions_and_statuses(
+    client,
+    db_session,
+    test_user,
+    auth_headers,
+):
+    assign_role(db_session, test_user.id, RoleCode.SYSTEM_ADMIN)
+    school = SchoolModel(name="Школа администратора")
+    db_session.add(school)
+    db_session.commit()
+    seed_surveys(db_session)
+
+    current = db_session.query(SurveyTemplateModel).filter_by(
+        code="daily_checkin"
+    ).one()
+    current.status = SurveyTemplateStatus.DRAFT
+    previous_definition = {
+        **current.definition_jsonb,
+        "version": "0.9.0",
+    }
+    db_session.add(
+        SurveyTemplateModel(
+            code=current.code,
+            version="0.9.0",
+            title=current.title,
+            cadence=current.cadence,
+            locale=current.locale,
+            estimated_minutes=current.estimated_minutes,
+            definition_jsonb=previous_definition,
+            content_hash="previous-version-hash",
+            status=SurveyTemplateStatus.PUBLISHED,
+            is_current=None,
+        )
+    )
+    db_session.commit()
+
+    response = client.get(
+        f"/api/v1/schools/{school.id}/surveys",
+        headers=auth_headers,
+    )
+    assert response.status_code == 200
+    templates = response.json()
+    assert len(templates) == 4
+    assert {
+        (template["code"], template["version"], template["status"])
+        for template in templates
+    } >= {
+        ("daily_checkin", "0.9.0", SurveyTemplateStatus.PUBLISHED),
+        ("daily_checkin", "1.0.0", SurveyTemplateStatus.DRAFT),
+    }
+
+    current_response = client.get(
+        f"/api/v1/schools/{school.id}/surveys/daily_checkin",
+        headers=auth_headers,
+    )
+    assert current_response.status_code == 404
+
+    version_response = client.get(
+        f"/api/v1/schools/{school.id}/surveys/daily_checkin/versions/0.9.0",
+        headers=auth_headers,
+    )
+    assert version_response.status_code == 200
+    assert version_response.json()["version"] == "0.9.0"
+
+    draft_version_response = client.get(
+        f"/api/v1/schools/{school.id}/surveys/daily_checkin/versions/1.0.0",
+        headers=auth_headers,
+    )
+    assert draft_version_response.status_code == 200
+    assert draft_version_response.json()["version"] == "1.0.0"
 
 
 def test_work_type_directory_is_readable_by_all_authenticated_users_but_editable_only_by_system_admin(
