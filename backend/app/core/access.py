@@ -120,9 +120,14 @@ def require_school_access(
         if db.query(SchoolModel.id).filter_by(id=school_id).first() is None:
             raise HTTPException(status_code=404, detail="Школа не найдена")
         return db.query(UserSchoolAccessModel).filter_by(user_id=user_id, school_id=school_id).first()
-    access = db.query(UserSchoolAccessModel).filter_by(user_id=user_id, school_id=school_id).first()
-    if access is None or (roles is not None and assigned_roles.isdisjoint(roles)):
+    access = db.query(UserSchoolAccessModel).filter_by(
+        user_id=user_id,
+        school_id=school_id,
+    ).first()
+    if access is None:
         raise HTTPException(status_code=403, detail="Нет доступа к этой школе")
+    if roles is not None and assigned_roles.isdisjoint(roles):
+        raise HTTPException(status_code=403, detail="Недостаточно прав")
     return access
 
 

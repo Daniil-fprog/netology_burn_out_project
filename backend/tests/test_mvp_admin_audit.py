@@ -113,6 +113,33 @@ def test_regular_user_cannot_create_school(client, auth_headers):
     assert response.status_code == 403
 
 
+def test_teacher_gets_clear_role_error_when_export_is_forbidden(
+    client,
+    db_session,
+    test_user,
+    auth_headers,
+):
+    assign_role(db_session, test_user.id, RoleCode.TEACHER)
+    school = SchoolModel(name="Школа без прав на экспорт")
+    db_session.add(school)
+    db_session.flush()
+    db_session.add(
+        UserSchoolAccessModel(
+            user_id=test_user.id,
+            school_id=school.id,
+        )
+    )
+    db_session.commit()
+
+    response = client.get(
+        f"/api/v1/schools/{school.id}/surveys/exports?format=json",
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Недостаточно прав"}
+
+
 def test_system_admin_can_read_all_survey_versions_and_statuses(
     client,
     db_session,
