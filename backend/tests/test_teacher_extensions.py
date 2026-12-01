@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 import time
@@ -59,6 +59,61 @@ def test_workload_total_keeps_missingness():
         SimpleNamespace(duration_hours=Decimal("0.69")),
     ]
     assert total(entries) == Decimal("5.90")
+
+
+def test_completion_period_starts_from_teacher_creation_date(
+    client,
+    db_session,
+    test_user,
+    auth_headers,
+):
+    role = RoleModel(code=RoleCode.TEACHER, name=RoleCode.TEACHER)
+    school = SchoolModel(name="Школа нового преподавателя")
+    db_session.add_all([role, school])
+    db_session.flush()
+    db_session.add_all(
+        [
+            UserRoleModel(user_id=test_user.id, role_id=role.id),
+            UserSchoolAccessModel(user_id=test_user.id, school_id=school.id),
+        ]
+    )
+    teacher = TeacherModel(
+        school_id=school.id,
+        user_id=test_user.id,
+        external_id="new-teacher",
+        full_name=test_user.name,
+        subject="Математика",
+        created_at=datetime(2026, 12, 3, 12, tzinfo=timezone.utc),
+    )
+    db_session.add(teacher)
+    db_session.commit()
+
+    response = client.get(
+        f"/api/v1/schools/{school.id}/survey-analytics/completion",
+        headers=auth_headers,
+        params={"date_from": "2026-11-01", "date_to": "2026-12-10"},
+    )
+
+    assert response.status_code == 200
+    result = response.json()["items"][0]
+    assert result["by_cadence"] == {
+        "daily": {"completed": 0, "expected": 8},
+        "weekly": {"completed": 0, "expected": 2},
+        "monthly": {"completed": 0, "expected": 1},
+    }
+    assert result["expected"] == 11
+    assert result["completion_rate"] == 0
+
+    before_creation = client.get(
+        f"/api/v1/schools/{school.id}/survey-analytics/completion",
+        headers=auth_headers,
+        params={"date_from": "2026-11-01", "date_to": "2026-12-01"},
+    )
+
+    assert before_creation.status_code == 200
+    before_creation_result = before_creation.json()["items"][0]
+    assert before_creation_result["expected"] == 0
+    assert before_creation_result["completion_rate"] is None
 
 
 def test_analytic_helpers_pseudonymize_and_protect_spreadsheet_cells():

@@ -51,35 +51,42 @@ def completion(
     if teacher_id:
         teacher_query = teacher_query.filter_by(id=teacher_id)
     teachers = teacher_query.all()
-    days = (date_to - date_from).days + 1
-    expected_per_teacher = {
-        SurveyCadence.DAILY: days,
-        SurveyCadence.WEEKLY: len(
-            {
-                (date_from + timedelta(days=i))
-                - timedelta(days=(date_from + timedelta(days=i)).weekday())
-                for i in range(days)
-            }
-        ),
-        SurveyCadence.MONTHLY: len(
-            {
-                (
-                    (date_from + timedelta(days=i)).year,
-                    (date_from + timedelta(days=i)).month,
-                )
-                for i in range(days)
-            }
-        ),
-    }
     items = []
     for teacher in teachers:
+        calculation_date_from = max(date_from, teacher.created_at.date())
+        if calculation_date_from > date_to:
+            expected_per_teacher = {cadence: 0 for cadence in SurveyCadence}
+        else:
+            days = (date_to - calculation_date_from).days + 1
+            period_dates = [
+                calculation_date_from + timedelta(days=i) for i in range(days)
+            ]
+            expected_per_teacher = {
+                SurveyCadence.DAILY: days,
+                SurveyCadence.WEEKLY: len(
+                    {
+                        current_date
+                        - timedelta(days=current_date.weekday())
+                        for current_date in period_dates
+                    }
+                ),
+                SurveyCadence.MONTHLY: len(
+                    {
+                        (current_date.year, current_date.month)
+                        for current_date in period_dates
+                    }
+                ),
+            }
         counts = {cadence: 0 for cadence in SurveyCadence}
         rows = (
             db.query(SurveyResponseModel)
             .filter(
                 SurveyResponseModel.teacher_id == teacher.id,
                 SurveyResponseModel.status == SurveyResponseStatus.APPROVED,
-                SurveyResponseModel.assessment_date.between(date_from, date_to),
+                SurveyResponseModel.assessment_date.between(
+                    calculation_date_from,
+                    date_to,
+                ),
             )
             .all()
         )
@@ -101,7 +108,6 @@ def completion(
                     }
                     for key in counts
                 },
-                "denominator_policy": "calendar_periods_v1",
             }
         )
     return {"date_from": date_from, "date_to": date_to, "items": items}
