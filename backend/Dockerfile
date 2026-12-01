@@ -17,10 +17,10 @@ RUN pip install --upgrade pip \
 
 COPY . .
 
-RUN mkdir -p db .cache/huggingface
+RUN mkdir -p db_store /cache/huggingface
 
-ENV HF_HOME=/app/.cache/huggingface
+ENV HF_HOME=/cache/huggingface
 
 EXPOSE 8000
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "alembic upgrade head && python -m app.scripts.seed_database && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]

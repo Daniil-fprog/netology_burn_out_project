@@ -15,21 +15,3 @@ class UserSchoolAccessModel(TimestampMixin, Base):
     id = Column(String(36), primary_key=True, default=new_uuid)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     school_id = Column(String(36), ForeignKey("schools.id", ondelete="CASCADE"), nullable=False, index=True)
-
-
-class UserSchoolGroupAssignmentModel(TimestampMixin, Base):
-    """Assign a group head to a school group."""
-
-    __tablename__ = "user_school_group_assignments"
-    __table_args__ = (
-        UniqueConstraint("user_id", "school_group_id", name="uq_user_school_group_assignment"),
-    )
-
-    id = Column(String(36), primary_key=True, default=new_uuid)
-    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    school_group_id = Column(
-        String(36),
-        ForeignKey("school_groups.id", ondelete="CASCADE"),
-        nullable=False,
-        index=True,
-    )

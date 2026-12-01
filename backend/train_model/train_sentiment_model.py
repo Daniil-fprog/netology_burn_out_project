@@ -1,84 +1,62 @@
+"""Train the binary English sentiment model used after RU→EN translation."""
+
 import re
-import os
-import time
+from pathlib import Path
+
 import joblib
 import pandas as pd
-
-from sklearn.pipeline import Pipeline
-from sklearn.model_selection import train_test_split
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import classification_report, accuracy_score
+from sklearn.metrics import classification_report
+from sklearn.model_selection import train_test_split
+from sklearn.pipeline import Pipeline
+
+
+ROOT = Path(__file__).resolve().parent
+DATA_PATH = ROOT / "data" / "Sentiment140.csv"
+MODEL_PATH = ROOT / "models" / "sentiment_model.joblib"
 
 
 def clean_text(text: str) -> str:
-    # сюда вставь свою функцию clean_text
-    # пример минимальной защиты:
-    if not isinstance(text, str):
-        return ""
-
-    text = text.lower()  # lowercase
-    text = re.sub(r"http\S+", "", text)  # убрать ссылки
-    text = re.sub(r"@\w+", "", text)  # убрать @username
-    text = re.sub(r"[^a-z\s]", "", text)  # убрать всё кроме букв
-    text = re.sub(r"\s+", " ", text).strip()  # лишние пробелы
-    return text
+    text = str(text).lower()
+    text = re.sub(r"http\S+|@\w+", "", text)
+    text = re.sub(r"[^a-z\s]", "", text)
+    return re.sub(r"\s+", " ", text).strip()
 
 
-start = time.time()
-print("Старт обучения модели.\n")
+def main() -> None:
+    columns = ["target", "id", "date", "flag", "user", "text"]
+    frame = pd.read_csv(DATA_PATH, encoding="latin-1", names=columns)
+    frame["target"] = frame["target"].replace({4: 1})
+    frame["text"] = frame["text"].map(clean_text)
 
-os.makedirs("models", exist_ok=True)
-
-feature_names = ["target", "id", "date", "flag", "user", "text"]
-
-df = pd.read_csv(
-    "./data/Sentiment140.csv", sep=",", encoding="latin-1", names=feature_names
-)
-
-df["target"] = df["target"].replace({4: 1})
-df["text_clean"] = df["text"].apply(clean_text)
-
-X_train, X_test, y_train, y_test = train_test_split(
-    df["text_clean"], df["target"], stratify=df["target"], test_size=0.3, random_state=1
-)
-
-# Модель
-model = Pipeline(
-    [
-        ("tfidf", TfidfVectorizer(sublinear_tf=True)),
-        (
-            "logreg",
-            LogisticRegression(
-                max_iter=1000,
-                solver="saga",
+    x_train, x_test, y_train, y_test = train_test_split(
+        frame["text"],
+        frame["target"],
+        stratify=frame["target"],
+        test_size=0.3,
+        random_state=1,
+    )
+    model = Pipeline(
+        [
+            (
+                "tfidf",
+                TfidfVectorizer(
+                    sublinear_tf=True,
+                    ngram_range=(1, 2),
+                    min_df=3,
+                    max_features=200_000,
+                ),
             ),
-        ),
-    ]
-)
+            ("logreg", LogisticRegression(max_iter=1000, solver="saga", C=1.0)),
+        ]
+    )
+    model.fit(x_train, y_train)
+    print(classification_report(y_test, model.predict(x_test)))
+    MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
+    joblib.dump(model, MODEL_PATH)
+    print(f"Model saved to {MODEL_PATH}")
 
-# Лучшие параметры
-best_params = {
-    "tfidf__ngram_range": (1, 2),
-    "tfidf__min_df": 3,
-    "tfidf__max_features": 200_000,
-    "tfidf__analyzer": "word",
-    "l1_ratio": 0.0,
-    "logreg__C": 1.0,
-}
 
-model.set_params(**best_params)
-
-model.fit(X_train, y_train)
-
-y_pred = model.predict(X_test)
-
-print(classification_report(y_test, y_pred))
-print(f"Accuracy: {accuracy_score(y_test, y_pred):.4f}")
-
-# Сохраняет модель в файл
-joblib.dump(model, "./models/sentiment_model.joblib")
-print("Модель сохранена в ./models/sentiment_model.joblib")
-
-# Результат выполнения
-print(f"Время выполнения: {time.time() - start:.2f} сек.")
+if __name__ == "__main__":
+    main()
