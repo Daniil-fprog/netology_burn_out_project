@@ -153,161 +153,6 @@
     margin-bottom: 20px;
 }
 
-/* Правая колонка */
-.details__aside {
-    display: flex;
-    flex-direction: column;
-    gap: 28px;
-}
-
-/* AI-анализ блок */
-.ai-analysis {
-    background-color: var(--card-bg);
-    border-radius: var(--border-radius);
-    border: 1px solid var(--border);
-    padding: 24px;
-}
-
-.ai-analysis__header {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin-bottom: 24px;
-}
-
-.ai-analysis__icon {
-    color: var(--accent);
-    font-size: 20px;
-}
-
-.ai-analysis__title {
-    font-size: 18px;
-    font-weight: 600;
-    color: var(--text);
-}
-
-.ai-analysis__cards {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 16px;
-    margin-bottom: 24px;
-}
-
-.ai-analysis__stat {
-    background-color: #ffffff;
-    border-radius: var(--border-radius);
-    border: 1px solid var(--border);
-    padding: 16px;
-    text-align: center;
-}
-
-.ai-analysis__stat--accent {
-    background-color: #f0f9ff;
-    border-color: #bae6fd;
-}
-
-.ai-analysis__stat-label {
-    display: block;
-    font-size: 12px;
-    color: var(--muted);
-    margin-bottom: 8px;
-}
-
-.ai-analysis__stat-value {
-    font-size: 20px;
-    font-weight: 600;
-    color: var(--text);
-}
-
-/* Карточка ключевых выводов */
-.insight-card {
-    background-color: var(--card-bg);
-    border-radius: var(--border-radius);
-    border: 1px solid var(--border);
-    padding: 20px;
-    margin-bottom: 24px;
-}
-
-.insight-card__title {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 16px;
-    font-weight: 600;
-    color: var(--text);
-    margin-bottom: 12px;
-}
-
-.insight-card__title i {
-    color: var(--accent);
-    font-size: 14px;
-}
-
-.insight-card__text {
-    font-size: 14px;
-    line-height: 1.5;
-    color: var(--text);
-}
-
-/* Карточка рекомендаций */
-.recommendation-card {
-    background-color: var(--card-bg);
-    border-radius: var(--border-radius);
-    border: 1px solid var(--border);
-    padding: 20px;
-}
-
-.recommendation-card__title {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 16px;
-    font-weight: 600;
-    color: var(--text);
-    margin-bottom: 16px;
-}
-
-.recommendation-card__title i {
-    color: var(--accent);
-    font-size: 14px;
-}
-
-.recommendation-card__list {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-}
-
-.recommendation-card__item {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 12px;
-    border-radius: 8px;
-    background-color: #f9fafb;
-    transition: background-color 0.2s;
-}
-
-.recommendation-card__item:hover {
-    background-color: #f3f4f6;
-}
-
-.recommendation-card__content {
-    flex: 1;
-}
-
-.recommendation-card__item-title {
-    font-size: 14px;
-    font-weight: 600;
-    color: var(--text);
-    margin-bottom: 2px;
-}
-
-.recommendation-card__item-text {
-    font-size: 12px;
-    color: var(--muted);
-}
-
 @media (max-width: 1024px) {
     .app-container {
         --sidebar-width: 220px;
@@ -356,13 +201,11 @@
         padding: 0 28px 28px;
     }
 
-    .details__main,
-    .details__aside {
+    .details__main {
         gap: 22px;
     }
 
-    .mood-card,
-    .ai-analysis {
+    .mood-card {
         padding: 20px;
     }
 
@@ -376,15 +219,6 @@
         line-height: 1.55;
     }
 
-    .ai-analysis__cards {
-        gap: 12px;
-    }
-
-    .ai-analysis__stat,
-    .insight-card,
-    .recommendation-card {
-        padding: 16px;
-    }
 }
 
 @media (max-width: 768px) {
@@ -480,8 +314,7 @@
         padding: 0 16px 24px;
     }
 
-    .details__main,
-    .details__aside {
+    .details__main {
         gap: 20px;
     }
 
@@ -490,9 +323,6 @@
         min-height: 360px;
     }
 
-    .ai-analysis__cards {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
 }
 
 @media (max-width: 520px) {
@@ -546,15 +376,11 @@
         gap: 16px;
     }
 
-    .details__main,
-    .details__aside {
+    .details__main {
         gap: 16px;
     }
 
-    .mood-card,
-    .ai-analysis,
-    .insight-card,
-    .recommendation-card {
+    .mood-card {
         padding: 16px;
     }
 
@@ -572,8 +398,7 @@
     }
 
     .mood-card__title,
-    .note-text__title,
-    .ai-analysis__title {
+    .note-text__title {
         font-size: 16px;
     }
 
@@ -587,19 +412,6 @@
         line-height: 1.5;
     }
 
-    .ai-analysis__header {
-        margin-bottom: 18px;
-    }
-
-    .ai-analysis__cards {
-        grid-template-columns: 1fr;
-        margin-bottom: 18px;
-    }
-
-    .recommendation-card__item {
-        align-items: flex-start;
-        padding: 10px;
-    }
 }
 
 @media (max-width: 380px) {
@@ -650,13 +462,10 @@
         padding: 0 var(--spacing-md) var(--spacing-md);
     }
     
-    .details__main, .details__aside {
+    .details__main {
         width: 100%;
     }
     
-    .ai-analysis__cards {
-        grid-template-columns: 1fr;
-    }
     
     .note-text {
         height: auto;
@@ -690,9 +499,6 @@
         padding: 20px;
     }
     
-    .ai-analysis, .insight-card, .recommendation-card {
-        padding: 16px;
-    }
     
     .mood-card__header {
         flex-direction: column;
@@ -705,9 +511,4 @@
         align-items: flex-start;
     }
     
-    .recommendation-card__item {
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 8px;
-    }
 } */

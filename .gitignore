@@ -7,20 +7,15 @@ __pycache__/
 venv/
 .venv/
 
-# Backend data
+# Local training data and generated model artifacts
 /backend/train_model/data/*
 !/backend/train_model/data/.gitkeep
-
-# Backend model files
-/backend/train_model/models/*
-!/backend/train_model/models/.gitkeep
 
 # Local DB files
 /backend/db_store/*.sqlite
 /backend/db_store/*.sqlite3
 /backend/db_store/*.db
 !/backend/db_store/.gitkeep
-/backend/db_store/workload_uploads/
 
 # Environment variables
 .env
@@ -35,3 +30,4 @@ venv/
 # Logs
 *.log
 logs/
+/data/cache/

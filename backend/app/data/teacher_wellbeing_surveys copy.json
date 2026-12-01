@@ -1,0 +1,16 @@
+{
+  "catalog_version": "1.1.0",
+  "surveys": [
+    {
+      "code": "daily_checkin", "version": "1.1.0", "title": "Ежедневное самочувствие", "cadence": "daily", "locale": "ru-RU", "estimated_minutes": 5,
+      "questions": [
+        {"id":"fatigue_score","title":"Усталость за сегодня","type":"integer_scale","required":true,"min":1,"max":5,"step":1,"labels":{"1":"нет","5":"очень сильная"}},
+        {"id":"stress_score","title":"Стресс за сегодня","type":"integer_scale","required":true,"min":1,"max":5,"step":1,"labels":{"1":"нет","5":"очень сильный"}},
+        {"id":"workload_perception","title":"Ощущаемая нагрузка","type":"integer_scale","required":true,"min":1,"max":5,"step":1},
+        {"id":"emotional_exhaustion_today","title":"Эмоциональное истощение","type":"integer_scale","required":true,"min":1,"max":5,"step":1},
+        {"id":"recovery_capacity","title":"Способность восстановиться","type":"integer_scale","required":true,"min":1,"max":5,"step":1},
+        {"id":"control_over_tasks","title":"Контроль над задачами","type":"integer_scale","required":true,"min":1,"max":5,"step":1}
+      ]
+    }
+  ]
+}

@@ -91,66 +91,9 @@
                     </div>
                 </div>
 
-                <!-- Правая колонка -->
-                <div class="details__aside">
-                    <!-- AI-анализ -->
-                    <div class="ai-analysis">
-                        <div class="ai-analysis__header">
-                            <i class="fas fa-bolt ai-analysis__icon"></i>
-                            <h2 class="ai-analysis__title">AI-анализ</h2>
-                        </div>
-
-                        <!-- Две маленькие карточки -->
-                        <div class="ai-analysis__cards">
-                            <div class="ai-analysis__stat ai-analysis__stat--accent">
-                                <span class="ai-analysis__stat-label">Уверенность оценки</span>
-                                <span class="ai-analysis__stat-value" id="stat-percent"></span>
-                            </div>
-                            <div class="ai-analysis__stat">
-                                <span class="ai-analysis__stat-label">Доминирующая эмоция</span>
-                                <span class="ai-analysis__stat-value" id="stat-label"></span>
-                            </div>
-                        </div>
-
-                        <!-- Карточка ключевых выводов -->
-                        <div class="insight-card">
-                            <h3 class="insight-card__title">
-                                <i class="fas fa-lightbulb"></i>
-                                Ключевые выводы
-                            </h3>
-                            <p class="insight-card__text">
-                                Анализ паттернов речи указывает на снижение уровня стресса по сравнению с предыдущими 3
-                                днями. Упоминание «спокойной реакции на сложные звонки» свидетельствует о повышении
-                                эмоциональной устойчивости.
-                            </p>
-                        </div>
-
-                        <!-- Карточка рекомендаций -->
-                        <div class="recommendation-card">
-                            <h3 class="recommendation-card__title">
-                                <i class="fas fa-star"></i>
-                                Рекомендации
-                            </h3>
-
-                            <div class="recommendation-card__list" id="recommendation-list">
-
-                            </div>
-                        </div>
-                    </div>
-                </div>
             </div>
         </main>
     </div>
-
-    <!-- Шаблон элемента -->
-    <template id="recommendationCardTemplate">
-        <div class="recommendation-card__item">
-            <div class="recommendation-card__content">
-                <h4 class="recommendation-card__item-title">Чтение (30 мин)</h4>
-                <p class="recommendation-card__item-text">Поддержит текущее состояние фокуса</p>
-            </div>
-        </div>
-    </template>
 
     <script type="module" src="./js/auth.js"></script>
     <script type="module" src="./js/details.js"></script>

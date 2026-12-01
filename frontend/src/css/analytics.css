@@ -247,65 +247,6 @@
     height: 100%;
 }
 
-/* Карточка нейро-инсайтов */
-.neural-insights {
-    background-color: #fafbfc;
-    border-radius: var(--border-radius);
-    border: 1px solid var(--border);
-    padding: 28px;
-}
-
-.neural-insights__header {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin-bottom: 20px;
-}
-
-.neural-insights__icon {
-    color: var(--accent);
-    font-size: 20px;
-}
-
-.neural-insights__title {
-    font-size: 18px;
-    font-weight: 600;
-    color: var(--text);
-}
-
-.neural-insights__list {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-}
-
-.neural-insights__item {
-    display: flex;
-    gap: 12px;
-}
-
-.neural-insights__marker {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    flex-shrink: 0;
-    margin-top: 6px;
-}
-
-.neural-insights__marker:nth-child(1) {
-    background-color: #1f2937;
-}
-
-.neural-insights__marker:nth-child(2) {
-    background-color: #9ca3af;
-}
-
-.neural-insights__text {
-    font-size: 14px;
-    line-height: 1.5;
-    color: var(--text);
-}
-
 @media (max-width: 1024px) {
     .app-container {
         --sidebar-width: 220px;
@@ -367,8 +308,7 @@
     }
 
     .mood-index,
-    .mood-chart,
-    .neural-insights {
+    .mood-chart {
         padding: 24px;
     }
 
@@ -503,8 +443,7 @@
     }
 
     .mood-index,
-    .mood-chart,
-    .neural-insights {
+    .mood-chart {
         padding: 20px;
     }
 
@@ -577,14 +516,12 @@
     }
 
     .mood-index,
-    .mood-chart,
-    .neural-insights {
+    .mood-chart {
         padding: 16px;
     }
 
     .mood-index__title,
-    .mood-chart__title,
-    .neural-insights__title {
+    .mood-chart__title {
         font-size: 16px;
     }
 
@@ -611,9 +548,6 @@
         height: 260px !important;
     }
 
-    .neural-insights__text {
-        font-size: 13px;
-    }
 }
 
 @media (max-width: 380px) {
