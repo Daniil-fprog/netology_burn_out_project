@@ -1,0 +1,290 @@
+import { useMemo, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import dayjs from 'dayjs';
+import {
+  App, Button, Card, DatePicker, Dropdown, Grid, Pagination, Select, Table, Tabs,
+} from 'antd';
+import { DownloadOutlined, DownOutlined, RightOutlined } from '@ant-design/icons';
+import { useSession } from '../session/SessionContext';
+import {
+  useAllTeachers, useDailyRange, useSurveyList, useSurveyResponses,
+} from '../api/queries';
+import { surveysApi } from '../api/endpoints';
+import { saveBlob } from '../api/download';
+import { PageHead, StatusTag, fmtH } from '../components/common';
+import { TableSkeleton } from '../components/Skeletons';
+import ServerTable from '../components/ServerTable';
+import {
+  CADENCE_LABELS, ResponseStatus, ScoreSquare, periodLabel,
+} from '../components/SurveyQuestions';
+import { colors } from '../theme';
+
+const fmtDate = (d) => d.format('YYYY-MM-DD');
+const KEY_SCORES = {
+  daily: [['fatigue_score', 'Усталость'], ['stress_score', 'Стресс'], ['emotional_exhaustion_today', 'Истощение']],
+  weekly: [['fatigue_frequency', 'Усталость'], ['emotional_drain_frequency', 'Истощение'], ['sleep_disruption', 'Сон']],
+  monthly: [['persistent_exhaustion', 'Истощение'], ['morning_dread', 'Тяжесть утром'], ['irritability', 'Раздражительность']],
+};
+const EXPORT_FORMATS = [
+  { key: 'xlsx', label: 'Excel (XLSX)' },
+  { key: 'csv', label: 'CSV' },
+  { key: 'json', label: 'JSON' },
+];
+
+function Scores({ r }) {
+  return (
+    <div style={{ display: 'flex', gap: 4 }}>
+      {(KEY_SCORES[r.cadence] ?? []).map(([code, title]) => <ScoreSquare key={code} value={r.answers[code]} title={title} />)}
+    </div>
+  );
+}
+
+function TextCell({ r, own }) {
+  if (!own) return <span className="muted">скрыт</span>;
+  const tone = r.text_analyses?.find((a) => a.status === 'completed')?.result?.sentiment_label;
+  return <span className="muted">{tone ? `есть · ${{ negative: 'негативный', neutral: 'нейтральный', positive: 'позитивный' }[tone]} тон` : 'есть'}</span>;
+}
+
+function ResponsesTab({ schoolId, isTeacher, canExport, teacherName, teacherOptions }) {
+  const navigate = useNavigate();
+  const { message } = App.useApp();
+  const mobile = !Grid.useBreakpoint().md;
+  const [params, setParams] = useSearchParams();
+  const [range, setRange] = useState([dayjs().subtract(29, 'day'), dayjs()]);
+  const [pg, setPg] = useState({ page: 1, pageSize: 20 });
+  const [exporting, setExporting] = useState(false);
+  const surveyCode = params.get('survey') ?? undefined;
+  const status = params.get('status') ?? undefined;
+  const teacherId = params.get('teacher') ?? undefined;
+  const surveys = useSurveyList(schoolId);
+
+  const setFilter = (k, v) => {
+    const next = new URLSearchParams(params);
+    if (v) next.set(k, v); else next.delete(k);
+    setParams(next, { replace: true });
+    setPg((p) => ({ ...p, page: 1 }));
+  };
+
+  const query = useSurveyResponses(schoolId, {
+    dateFrom: fmtDate(range[0]), dateTo: fmtDate(range[1]), surveyCode, status, teacherId, page: pg.page, pageSize: pg.pageSize,
+  });
+
+  const doExport = async (format) => {
+    setExporting(true);
+    try {
+      const blob = await surveysApi.export(schoolId, { format, dateFrom: fmtDate(range[0]), dateTo: fmtDate(range[1]) });
+      saveBlob(blob, `survey_responses_${fmtDate(range[0])}_${fmtDate(range[1])}.${format}`);
+    } catch (e) {
+      message.error(e.message);
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const surveyTitle = (code) => surveys.data?.find((s) => s.code === code)?.title ?? code;
+  const columns = [
+    { title: 'Период', key: 'date', render: (_, r) => <span style={{ whiteSpace: 'nowrap' }}>{periodLabel(r)}</span> },
+    ...(isTeacher ? [] : [{ title: 'Педагог', dataIndex: 'teacher_id', render: (v) => teacherName(v) }]),
+    { title: 'Анкета', dataIndex: 'cadence', render: (v, r) => <span title={surveyTitle(r.survey_code)}>{CADENCE_LABELS[v] ?? v}</span> },
+    { title: 'Статус', dataIndex: 'status', render: (v) => <ResponseStatus status={v} /> },
+    { title: 'Ключевые оценки', key: 'scores', render: (_, r) => <Scores r={r} /> },
+    { title: 'Текст', key: 'text', render: (_, r) => <TextCell r={r} own={isTeacher} /> },
+  ];
+
+  return (
+    <>
+      <div className="filter-bar" style={{ marginBottom: 12 }}>
+        <DatePicker.RangePicker
+          aria-label="Период"
+          value={range}
+          format="D MMM YYYY"
+          allowClear={false}
+          className="range-compact"
+          disabledDate={(d) => d.isAfter(dayjs(), 'day')}
+          onChange={(r) => { if (r) { setRange(r); setPg((p) => ({ ...p, page: 1 })); } }}
+        />
+        <Select
+          allowClear
+          placeholder="Все анкеты"
+          aria-label="Анкета"
+          value={surveyCode}
+          style={{ minWidth: 170 }}
+          options={(surveys.data ?? []).filter((s) => s.is_current !== false).map((s) => ({ value: s.code, label: CADENCE_LABELS[s.cadence] ?? s.title }))}
+          onChange={(v) => setFilter('survey', v)}
+        />
+        <Select
+          allowClear
+          placeholder="Любой статус"
+          aria-label="Статус"
+          value={status}
+          style={{ minWidth: 170 }}
+          options={[{ value: 'draft', label: 'черновик' }, { value: 'approved', label: 'отправлена' }, { value: 'deactivated', label: 'деактивирована' }]}
+          onChange={(v) => setFilter('status', v)}
+        />
+        {!isTeacher && (
+          <Select
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            placeholder="Поиск по педагогу"
+            aria-label="Педагог"
+            value={teacherId}
+            style={{ minWidth: 240 }}
+            options={teacherOptions}
+            onChange={(v) => setFilter('teacher', v)}
+          />
+        )}
+        {canExport && (
+          <Dropdown.Button
+            type="primary"
+            loading={exporting}
+            icon={<DownOutlined />}
+            menu={{ items: EXPORT_FORMATS, onClick: ({ key }) => doExport(key) }}
+            onClick={() => doExport('xlsx')}
+            style={{ marginLeft: 'auto', width: 'auto' }}
+          >
+            <DownloadOutlined /> Экспорт XLSX
+          </Dropdown.Button>
+        )}
+      </div>
+
+      {mobile ? (
+        query.isPending ? <TableSkeleton rows={6} /> : (
+          <>
+            {!query.data.items.length && <div className="muted" style={{ padding: '16px 0' }}>За этот период анкет нет.</div>}
+            {query.data.items.map((r) => (
+              <Link key={r.id} to={`/history/${r.id}`} className="history-item">
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 500 }}>{CADENCE_LABELS[r.cadence]} · {periodLabel(r)}</div>
+                  <div className="muted" style={{ fontSize: 13 }}>{!isTeacher && `${teacherName(r.teacher_id)} · `}<ResponseStatus status={r.status} /></div>
+                </div>
+                <Scores r={r} />
+                <RightOutlined className="muted" aria-hidden />
+              </Link>
+            ))}
+            {query.data.total > pg.pageSize && (
+              <Pagination simple current={pg.page} pageSize={pg.pageSize} total={query.data.total} onChange={(page) => setPg((p) => ({ ...p, page }))} style={{ marginTop: 12, textAlign: 'center' }} />
+            )}
+          </>
+        )
+      ) : (
+        <ServerTable
+          query={query}
+          columns={columns}
+          page={pg.page}
+          pageSize={pg.pageSize}
+          onPageChange={(page, pageSize) => setPg({ page, pageSize })}
+          size="middle"
+          onRow={(r) => ({ onClick: () => navigate(`/history/${r.id}`), style: { cursor: 'pointer' } })}
+          locale={{ emptyText: 'За этот период анкет нет' }}
+        />
+      )}
+      <div className="muted" style={{ fontSize: 13, marginTop: 12, lineHeight: 1.5 }}>
+        {isTeacher
+          ? 'Тексты ответов и тон комментариев видите только вы.'
+          : `Тексты ответов руководителю не показываются.${canExport ? ' Экспорт — отправленные анкеты за выбранный период: педагоги под псевдонимами, без текстов, с датой согласия.' : ''}`}
+      </div>
+    </>
+  );
+}
+
+function LogsTab({ schoolId, isTeacher, teacherName, teacherOptions }) {
+  const navigate = useNavigate();
+  const [range, setRange] = useState([dayjs().subtract(29, 'day'), dayjs()]);
+  const [teacherId, setTeacherId] = useState();
+  const [pg, setPg] = useState({ page: 1, pageSize: 20 });
+  const query = useDailyRange(schoolId, {
+    dateFrom: fmtDate(range[0]), dateTo: fmtDate(range[1]), teacherId, sort: 'date_desc', page: pg.page, pageSize: pg.pageSize,
+  });
+  const s = query.data?.summary;
+  const tableQuery = useMemo(() => ({
+    ...query,
+    data: query.data && { ...query.data, items: query.data.items.map((r) => ({ ...r, id: r.actual.id })) },
+  }), [query]);
+
+  const columns = [
+    { title: 'Дата', dataIndex: 'work_date', render: (v) => <span style={{ whiteSpace: 'nowrap' }}>{dayjs(v).format('dd, D MMM')}</span> },
+    ...(isTeacher ? [] : [{ title: 'Педагог', dataIndex: 'teacher_id', render: (v) => teacherName(v) }]),
+    { title: 'Вид дня', dataIndex: 'day_type', render: (v) => <span className="muted">{v}</span> },
+    { title: 'Статус', key: 'status', render: (_, r) => <StatusTag status={r.actual.status} /> },
+    { title: 'Всего, ч', key: 'total', align: 'right', render: (_, r) => <b className="num" style={{ color: colors.factText }}>{fmtH(r.actual.total_hours)}</b> },
+    { title: 'В школе', key: 'school', align: 'right', render: (_, r) => <span className="num">{fmtH(r.actual.at_school_hours)}</span> },
+    { title: 'Дома', key: 'home', align: 'right', render: (_, r) => <span className="num">{fmtH(r.actual.at_home_hours)}</span> },
+  ];
+
+  return (
+    <>
+      <div className="filter-bar" style={{ marginBottom: 12 }}>
+        <DatePicker.RangePicker
+          aria-label="Период"
+          value={range}
+          format="D MMM YYYY"
+          allowClear={false}
+          className="range-compact"
+          onChange={(r) => { if (r) { setRange(r); setPg((p) => ({ ...p, page: 1 })); } }}
+        />
+        {!isTeacher && (
+          <Select
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            placeholder="Поиск по педагогу"
+            aria-label="Педагог"
+            value={teacherId}
+            style={{ minWidth: 240 }}
+            options={teacherOptions}
+            onChange={(v) => { setTeacherId(v); setPg((p) => ({ ...p, page: 1 })); }}
+          />
+        )}
+      </div>
+      {s && (
+        <div className="summary-line">
+          <span>Всего <b>{fmtH(s.actual_hours)} ч</b></span>
+          <span>в выходные <b>{fmtH(s.weekend_hours)} ч</b></span>
+          <span>журналов <b>{s.observed_days}</b></span>
+          <span>завершено <b>{s.completed_days}</b></span>
+        </div>
+      )}
+      <ServerTable
+        query={tableQuery}
+        columns={columns}
+        page={pg.page}
+        pageSize={pg.pageSize}
+        onPageChange={(page, pageSize) => setPg({ page, pageSize })}
+        size="middle"
+        onRow={isTeacher ? () => ({ onClick: () => navigate('/my/workload'), style: { cursor: 'pointer' } }) : undefined}
+        locale={{ emptyText: 'За этот период журналов нет' }}
+      />
+    </>
+  );
+}
+
+export default function History() {
+  const { school, role } = useSession();
+  const isTeacher = role === 'teacher';
+  const canExport = ['head', 'group_head', 'system_admin'].includes(role);
+  const teachers = useAllTeachers(school?.id, { enabled: !isTeacher });
+  const byId = useMemo(() => Object.fromEntries((teachers.data?.items ?? []).map((t) => [t.id, t])), [teachers.data]);
+  const teacherName = (id) => byId[id]?.full_name ?? byId[id]?.external_id ?? '…';
+  const teacherOptions = (teachers.data?.items ?? []).map((t) => ({ value: t.id, label: `${t.full_name ?? t.external_id} · ${t.subject}` }));
+  const props = {
+    schoolId: school?.id, isTeacher, canExport, teacherName, teacherOptions,
+  };
+
+  return (
+    <div className={`page${isTeacher ? ' page--narrow' : ''}`}>
+      <PageHead
+        title="История"
+        sub={isTeacher ? 'Ваши анкеты и журналы нагрузки' : 'Анкеты и журналы нагрузки педагогов школы. Тексты ответов не показываются.'}
+      />
+      <Card styles={{ body: { paddingTop: 4 } }}>
+        <Tabs
+          items={[
+            { key: 'surveys', label: 'Анкеты', children: <ResponsesTab {...props} /> },
+            { key: 'logs', label: 'Журналы нагрузки', children: <LogsTab {...props} /> },
+          ]}
+        />
+      </Card>
+    </div>
+  );
+}
