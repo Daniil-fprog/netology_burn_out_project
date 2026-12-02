@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Alert, Button, Form, Input } from 'antd';
 import { useSession } from '../session/SessionContext';
 import { API_MODE } from '../api/http';
+import { APP_NAME } from '../brand';
 
 const WEEK = [['Пн', 52, 18, 3], ['Вт', 56, 12, 3], ['Ср', 48, 26, 4], ['Чт', 58, 10, 3], ['Пт', 50, 30, 4], ['Сб', 0, 22, 2], ['Вс', 0, 0, 1]];
 const TINT = ['#D5EBE7', '#A6D3CB', '#6DB3A7', '#2B8272', '#145A50'];
@@ -12,8 +13,8 @@ const STEPS = ['Вы создаёте аккаунт', 'Администрато
 function Brand() {
   return (
     <div className="auth-brand">
-      <span className="auth-brand-mark">Н</span>
-      <span>Нагрузка учителей</span>
+      <span className="auth-brand-mark">{APP_NAME[0]}</span>
+      <span>{APP_NAME}</span>
     </div>
   );
 }

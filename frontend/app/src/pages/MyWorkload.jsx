@@ -214,7 +214,7 @@ export default function MyWorkload() {
 
   if (!teacherId) {
     return (
-      <div className="page page--narrow">
+      <div className="page page--work">
         <PageHead title="Моя нагрузка" />
         <Alert type="warning" showIcon message="Учётная запись не связана с профилем педагога в этой школе" description="Попросите администратора связать аккаунт с вашей карточкой педагога." />
       </div>
@@ -225,9 +225,11 @@ export default function MyWorkload() {
   const firstActive = workTypes.find((w) => w.is_active);
 
   return (
-    <div className="page page--narrow page--with-footer">
+    <div className="page page--work page--with-footer">
       <PageHead title="Моя нагрузка" sub="Сколько времени фактически заняла каждая работа" />
 
+      <div className="work-grid">
+      <div className="work-left">
       <Card size="small" style={{ marginBottom: 12 }}>
         <div className="date-nav">
           <Button type="text" icon={<LeftOutlined />} aria-label="Предыдущая неделя" onClick={() => pickDate(fmtDate(dayjs(date).subtract(1, 'week')))} />
@@ -250,7 +252,6 @@ export default function MyWorkload() {
       {loading ? (
         <Card><TableSkeleton rows={6} /></Card>
       ) : (
-        <>
           <Card size="small" style={{ marginBottom: 12 }}>
             <div className="day-head">
               <h2>{dayjs(date).format('dddd, D MMMM')}</h2>
@@ -266,7 +267,11 @@ export default function MyWorkload() {
               <div><span>Дома</span><b>{fmtH(totals.home)} ч</b></div>
             </div>
           </Card>
+      )}
+      </div>
 
+      {!loading && (
+        <div className="work-right">
           {isFuture && <Alert type="info" showIcon message="Этот день ещё не наступил — заполнить его можно будет в сам день или позже." style={{ marginBottom: 12 }} />}
 
           <div className="entries-head">
@@ -328,8 +333,9 @@ export default function MyWorkload() {
               </div>
             </div>
           )}
-        </>
+        </div>
       )}
+      </div>
     </div>
   );
 }
