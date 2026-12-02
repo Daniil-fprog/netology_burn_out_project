@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import dayjs from 'dayjs';
 import {
   Alert, App, Button, Card, DatePicker, Input, InputNumber, Segmented, Select, Skeleton,
 } from 'antd';
 import {
-  LeftOutlined, RightOutlined, PlusOutlined, DeleteOutlined, EditOutlined, MinusOutlined,
+  LeftOutlined, RightOutlined, PlusOutlined, DeleteOutlined, EditOutlined, MinusOutlined, MessageOutlined, CheckCircleFilled,
 } from '@ant-design/icons';
 import { useSession } from '../session/SessionContext';
-import { useDailyRange, useSaveDay, useWorkTypes } from '../api/queries';
+import {
+  useDailyRange, useSaveDay, useSurveyResponses, useWorkTypes,
+} from '../api/queries';
 import { PageHead, StatusTag, fmtH } from '../components/common';
 import { TableSkeleton } from '../components/Skeletons';
 import { colors } from '../theme';
@@ -93,7 +96,7 @@ function EntryCard({ row, workTypes, readOnly, onChange, onRemove }) {
     .map((w) => ({ value: w.id, label: w.is_active ? w.name : `${w.name} (архив)`, disabled: !w.is_active }));
   return (
     <div className="entry-card">
-      <div className="entry-top">
+      <div className="entry-row">
         <Select
           aria-label="Вид работы"
           value={row.workTypeId}
@@ -103,15 +106,27 @@ function EntryCard({ row, workTypes, readOnly, onChange, onRemove }) {
           optionFilterProp="label"
           placeholder="Вид работы"
           onChange={(v) => onChange({ workTypeId: v })}
-          style={{ flex: 1, minWidth: 0 }}
+          className="entry-type"
         />
-        {!readOnly && <Button type="text" icon={<DeleteOutlined />} aria-label="Удалить работу" onClick={onRemove} />}
-      </div>
-      <div className="entry-mid">
         <HoursStepper value={row.hours} disabled={readOnly} label={wt?.name ?? ''} onChange={(hours) => onChange({ hours })} />
-        <Segmented aria-label="Где" options={PLACES} value={row.place} disabled={readOnly} onChange={(place) => onChange({ place })} style={{ flex: 1 }} block />
+        <Segmented aria-label="Где" options={PLACES} value={row.place} disabled={readOnly} onChange={(place) => onChange({ place })} className="entry-place" block />
+        {!readOnly && (
+          <div className="entry-actions">
+            {!needComment && (
+              <Button
+                type="text"
+                icon={<MessageOutlined />}
+                aria-label="Комментарий к работе"
+                aria-pressed={row.showComment}
+                className={row.showComment ? 'icon-on' : undefined}
+                onClick={() => onChange({ showComment: !row.showComment })}
+              />
+            )}
+            <Button type="text" icon={<DeleteOutlined />} aria-label="Удалить работу" onClick={onRemove} />
+          </div>
+        )}
       </div>
-      {(row.showComment || needComment) ? (
+      {(row.showComment || needComment || (readOnly && row.comment)) && (
         <Input
           aria-label="Комментарий к работе"
           value={row.comment}
@@ -121,10 +136,66 @@ function EntryCard({ row, workTypes, readOnly, onChange, onRemove }) {
           status={needComment && !row.comment.trim() && !readOnly ? 'warning' : undefined}
           onChange={(e) => onChange({ comment: e.target.value })}
         />
-      ) : (!readOnly && (
-        <Button type="link" className="link-btn" onClick={() => onChange({ showComment: true })}>+ комментарий</Button>
-      ))}
+      )}
     </div>
+  );
+}
+
+function WeekSummary({ days, items, summary, selected }) {
+  const byDate = Object.fromEntries(items.map((r) => [r.work_date, r.actual]));
+  const max = Math.max(10, ...items.map((r) => r.actual.total_hours));
+  const home = sum(items, (r) => r.actual.at_home_hours);
+  return (
+    <Card size="small" style={{ marginBottom: 12 }}>
+      <div className="wk-head">
+        <h2>Неделя</h2>
+        <span className="muted">{days.length && `${dayjs(days[0].date).format('D MMM')} – ${dayjs(days[6].date).format('D MMM')}`}</span>
+      </div>
+      <div className="wk-bars" role="img" aria-label={`За неделю ${fmtH(summary.actual_hours)} ч`}>
+        {days.map(({ date }) => {
+          const a = byDate[date];
+          const total = a?.total_hours ?? 0;
+          const atHome = a?.at_home_hours ?? 0;
+          return (
+            <div key={date} className={`wk-col${date === selected ? ' wk-col--on' : ''}`} title={`${dayjs(date).format('D MMMM')}: ${a ? `${fmtH(total)} ч` : 'нет записи'}`}>
+              <span className="wk-val">{a ? fmtH(total) : ''}</span>
+              <div className="wk-bar">
+                <span style={{ height: `${(atHome / max) * 100}%`, background: '#F0BE8C' }} />
+                <span style={{ height: `${((total - atHome) / max) * 100}%`, background: colors.fact }} />
+              </div>
+              <span className="wk-day">{dayjs(date).format('dd')}</span>
+            </div>
+          );
+        })}
+      </div>
+      <div className="wk-totals">
+        <div><span>Всего</span><b style={{ color: colors.factText }}>{fmtH(summary.actual_hours)} ч</b></div>
+        <div><span>Дома</span><b>{fmtH(home)} ч</b></div>
+        <div><span>В выходные</span><b>{fmtH(summary.weekend_hours)} ч</b></div>
+      </div>
+    </Card>
+  );
+}
+
+function TodaySurvey({ schoolId, today }) {
+  const q = useSurveyResponses(schoolId, { dateFrom: today, dateTo: today, surveyCode: 'daily_checkin', pageSize: 5 });
+  const r = q.data?.items.find((x) => x.status !== 'deactivated');
+  const state = r?.status === 'approved' ? 'done' : r ? 'draft' : 'none';
+  return (
+    <Card size="small" className={`today-survey today-survey--${state}`}>
+      {q.isPending ? <Skeleton active title={false} paragraph={{ rows: 2 }} /> : (
+        <div className="today-survey-body">
+          {state === 'done' && <CheckCircleFilled className="today-survey-icon" aria-hidden />}
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <b>{state === 'done' ? 'Анкета за сегодня отправлена' : state === 'draft' ? 'Анкета за сегодня — черновик' : 'Как вы сегодня?'}</b>
+            <div className="muted">{state === 'done' ? 'Спасибо! Следующая — завтра.' : 'Ежедневная анкета, около 2 минут.'}</div>
+          </div>
+          <Link to={state === 'done' ? `/history/${r.id}` : '/my/surveys'}>
+            <Button type={state === 'done' ? 'default' : 'primary'}>{state === 'done' ? 'Ответы' : state === 'draft' ? 'Дописать' : 'Заполнить'}</Button>
+          </Link>
+        </div>
+      )}
+    </Card>
   );
 }
 
@@ -335,6 +406,11 @@ export default function MyWorkload() {
           )}
         </div>
       )}
+
+      <div className="work-extra">
+        {weekReady && <WeekSummary days={strip} items={week.data.items} summary={week.data.summary} selected={date} />}
+        <TodaySurvey schoolId={school?.id} today={today} />
+      </div>
       </div>
     </div>
   );

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Dropdown, Grid, Select } from 'antd';
 import {
-  DownOutlined, ExperimentOutlined, HomeOutlined, LogoutOutlined, MenuFoldOutlined, MenuUnfoldOutlined,
+  DownOutlined, ExperimentOutlined, HomeOutlined, LeftOutlined, LogoutOutlined, RightOutlined, MoreOutlined,
 } from '@ant-design/icons';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { sections } from '../routes';
@@ -58,8 +58,45 @@ function SchoolPicker({ dark, compact }) {
   );
 }
 
+function UserMenu({ collapsed }) {
+  const { user, roleLabel, school, logout } = useSession();
+  const [open, setOpen] = useState(false);
+  return (
+    <Dropdown
+      trigger={['click']}
+      open={open}
+      onOpenChange={setOpen}
+      placement={collapsed ? 'topLeft' : 'top'}
+      popupRender={() => (
+        <div className="user-menu">
+          <div className="user-menu-head">
+            <span className="avatar avatar--lg" aria-hidden>{initials(user.name)}</span>
+            <span className="user-menu-who">
+              <b>{user.name}</b>
+              <span>{roleLabel}</span>
+              {school && <span>{school.name}</span>}
+              <span className="user-menu-login">{user.login}</span>
+            </span>
+          </div>
+          <button type="button" className="user-menu-item" onClick={() => { setOpen(false); logout(); }}>
+            <LogoutOutlined aria-hidden /> Выйти из аккаунта
+          </button>
+        </div>
+      )}
+    >
+      <button type="button" className={`side-user${open ? ' side-user--open' : ''}`} aria-label={`Профиль: ${user.name}, ${roleLabel}`} title={collapsed ? user.name : undefined}>
+        <span className="avatar" aria-hidden>{initials(user.name)}</span>
+        <span className="side-user-text">
+          <span className="side-user-name">{user.name}</span>
+          <span className="side-user-role">{roleLabel}</span>
+        </span>
+        <MoreOutlined className="side-user-more" aria-hidden />
+      </button>
+    </Dropdown>
+  );
+}
+
 function Sidebar({ items, collapsed, onToggle }) {
-  const { user, roleLabel, logout } = useSession();
   const main = items.filter((s) => s.group !== 'ref');
   const ref = items.filter((s) => s.group === 'ref');
   const link = (s) => (
@@ -69,6 +106,7 @@ function Sidebar({ items, collapsed, onToggle }) {
     </NavLink>
   );
   return (
+    <div className="side-wrap">
     <aside className={`side${collapsed ? ' side--collapsed' : ''}`}>
       <div className="side-brand">
         <span className="brand-tile">{APP_NAME[0]}</span>
@@ -85,20 +123,13 @@ function Sidebar({ items, collapsed, onToggle }) {
         {ref.map(link)}
       </nav>
       <div className="side-foot">
-        <div className="side-user">
-          <span className="avatar" aria-hidden>{initials(user.name)}</span>
-          <span className="side-user-text">
-            <span className="side-user-name">{user.name}</span>
-            <span className="side-user-role">{roleLabel}</span>
-          </span>
-          <button type="button" className="side-icon-btn" aria-label="Выйти" title="Выйти" onClick={logout}><LogoutOutlined /></button>
-        </div>
-        <button type="button" className="side-toggle" onClick={onToggle} aria-label={collapsed ? 'Развернуть меню' : 'Свернуть меню'} aria-expanded={!collapsed}>
-          {collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
-          <span className="side-link-label">Свернуть меню</span>
-        </button>
+        <UserMenu collapsed={collapsed} />
       </div>
     </aside>
+    <button type="button" className="side-collapse" onClick={onToggle} aria-label={collapsed ? 'Развернуть меню' : 'Свернуть меню'} aria-expanded={!collapsed} title={collapsed ? 'Развернуть меню' : 'Свернуть меню'}>
+      {collapsed ? <RightOutlined /> : <LeftOutlined />}
+    </button>
+    </div>
   );
 }
 
