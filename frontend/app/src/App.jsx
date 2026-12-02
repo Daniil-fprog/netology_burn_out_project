@@ -8,27 +8,25 @@ import { FullScreenSkeleton, PageSkeleton } from './components/Skeletons';
 import Forbidden from './pages/Forbidden';
 import NotFound from './pages/NotFound';
 
-const Login = lazy(() => import('./pages/Login'));
-const Placeholder = lazy(() => import('./pages/Placeholder'));
+const Landing = lazy(() => import('./pages/Landing'));
+const PendingAccess = lazy(() => import('./pages/PendingAccess'));
 const pages = {
   'my-workload': lazy(() => import('./pages/MyWorkload')),
-  'my-survey': lazy(() => import('./pages/DailySurvey')),
-  dashboard: lazy(() => import('./pages/Dashboard')),
-  plans: lazy(() => import('./pages/Plans')),
+  'my-surveys': lazy(() => import('./pages/Surveys')),
+  history: lazy(() => import('./pages/History')),
   analytics: lazy(() => import('./pages/TeacherAnalytics')),
   'work-types': lazy(() => import('./pages/WorkTypes')),
   schools: lazy(() => import('./pages/Schools')),
-  reports: lazy(() => import('./pages/Reports')),
   users: lazy(() => import('./pages/Users')),
 };
-
+const ResponseDetails = lazy(() => import('./pages/ResponseDetails'));
 const AnalyticsPage = pages.analytics;
 
-function Guard({ section, children }) {
+function Guard({ section, narrow, children }) {
   const { role } = useSession();
   const s = sections.find((x) => x.key === section);
   if (!s.roles.includes(role)) return <Forbidden />;
-  return <Suspense fallback={<PageSkeleton narrow={s.narrow} />}>{children}</Suspense>;
+  return <Suspense fallback={<PageSkeleton narrow={narrow ?? s.narrow} />}>{children}</Suspense>;
 }
 
 export default function App() {
@@ -50,29 +48,33 @@ export default function App() {
     return (
       <Suspense fallback={<FullScreenSkeleton />}>
         <Routes>
-          <Route path="/login" element={<Login />} />
+          <Route path="/" element={<Landing />} />
+          <Route path="/login" element={<Landing tab="login" />} />
+          <Route path="/register" element={<Landing tab="register" />} />
           <Route path="*" element={<Navigate to="/login" replace state={{ from: location.pathname }} />} />
         </Routes>
       </Suspense>
     );
   }
+  if (session.status === 'no-access') {
+    return <Suspense fallback={<FullScreenSkeleton />}><PendingAccess /></Suspense>;
+  }
 
+  const home = homePath[session.role];
+  const from = location.state?.from;
   return (
     <Routes>
-      <Route path="/login" element={<Navigate to={location.state?.from ?? homePath[session.role]} replace />} />
+      {['/login', '/register'].map((p) => (
+        <Route key={p} path={p} element={<Navigate to={from && from !== '/' ? from : home} replace />} />
+      ))}
       <Route element={<AppLayout />}>
-        <Route index element={<Navigate to={homePath[session.role] ?? '/'} replace />} />
+        <Route index element={<Navigate to={home} replace />} />
         {sections.map((s) => {
           const Page = pages[s.key];
-          return (
-            <Route
-              key={s.key}
-              path={s.path.slice(1)}
-              element={<Guard section={s.key}>{Page ? <Page /> : <Placeholder section={s.key} />}</Guard>}
-            />
-          );
+          return <Route key={s.key} path={s.path.slice(1)} element={<Guard section={s.key}><Page /></Guard>} />;
         })}
         <Route path="analytics/teachers/:teacherId" element={<Guard section="analytics"><AnalyticsPage /></Guard>} />
+        <Route path="history/:responseId" element={<Guard section="history" narrow><ResponseDetails /></Guard>} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>
