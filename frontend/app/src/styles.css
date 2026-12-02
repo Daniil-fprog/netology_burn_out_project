@@ -446,3 +446,11 @@ body { background: #F4F7F6; color: #1E2B28; -webkit-font-smoothing: antialiased;
   .entry-row:not(:has(.entry-actions)) { grid-template-areas: "type type" "hours hours" "place place"; }
   .entry-row .stepper { justify-self: start; }
 }
+.day-note { margin-top: 16px; background: #fff; border: 1px solid #DCE5E2; border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.day-note-head { display: flex; gap: 12px; align-items: flex-start; cursor: text; }
+.day-note-head > .anticon { flex: none; width: 36px; height: 36px; border-radius: 10px; background: #E3F1EE; color: #1F7A6D; display: grid; place-items: center; font-size: 18px; }
+.day-note-head > span { display: flex; flex-direction: column; gap: 2px; font-size: 14px; color: #55625F; line-height: 1.4; }
+.day-note-head b { font-size: 17px; color: #1E2B28; font-weight: 600; }
+.day-note textarea { font-size: 16px; line-height: 1.5; padding: 10px 12px; background: #F9FBFA; }
+.day-note textarea:focus { background: #fff; }
+.day-note:has(.ant-input-data-count) { padding-bottom: 36px; }

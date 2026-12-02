@@ -383,10 +383,25 @@ export default function MyWorkload() {
             </Button>
           )}
 
-          <label className="field" style={{ marginTop: 16 }}>
-            Комментарий к дню
-            <Input.TextArea rows={2} maxLength={3000} disabled={readOnly} value={dayComment} onChange={(e) => touch(() => setDayComment(e.target.value))} />
-          </label>
+          <div className="day-note">
+            <label htmlFor="day-comment" className="day-note-head">
+              <MessageOutlined aria-hidden />
+              <span>
+                <b>Как прошёл день?</b>
+                <span>Что отняло больше всего сил, что помешало или помогло. Необязательно.</span>
+              </span>
+            </label>
+            <Input.TextArea
+              id="day-comment"
+              autoSize={{ minRows: 4, maxRows: 10 }}
+              maxLength={3000}
+              showCount={!readOnly}
+              disabled={readOnly}
+              value={dayComment}
+              placeholder={readOnly ? 'Без комментария' : 'Например: три контрольные подряд, проверяла до вечера'}
+              onChange={(e) => touch(() => setDayComment(e.target.value))}
+            />
+          </div>
           <div className="muted" style={{ fontSize: 13, marginTop: 8 }}>Часы — астрономические. За день не больше 24 ч.</div>
 
           {!readOnly && (
