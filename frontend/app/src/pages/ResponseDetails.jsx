@@ -10,14 +10,8 @@ import {
   useAllTeachers, useDeactivateResponse, useSurvey, useSurveyResponse,
 } from '../api/queries';
 import {
-  CADENCE_LABELS, ResponseStatus, ScoreSquare, periodLabel,
+  CADENCE_LABELS, ResponseStatus, ScoreSquare, periodLabel, TONES,
 } from '../components/SurveyQuestions';
-
-const TONE = {
-  negative: { label: 'скорее негативный', cls: 'tone--neg' },
-  neutral: { label: 'нейтральный', cls: 'tone--neu' },
-  positive: { label: 'скорее позитивный', cls: 'tone--pos' },
-};
 
 function ToneBlock({ analysis }) {
   if (!analysis) return null;
@@ -34,7 +28,7 @@ function ToneBlock({ analysis }) {
     return <div className="tone"><span className="muted" style={{ fontSize: 14 }}>Не удалось оценить тон комментария.</span></div>;
   }
   const { sentiment_label: label, sentiment_score: score, model_confidence: conf } = analysis.result;
-  const t = TONE[label] ?? TONE.neutral;
+  const t = TONES[label] ?? TONES.neutral;
   return (
     <div className="tone">
       <div className="tone-head">

@@ -16,8 +16,8 @@ export const colors = {
   error: '#C2410C',
   status: {
     not_started: { bg: '#EEF1F0', fg: '#55625F', label: 'Не начат' },
-    draft: { bg: '#FEF3C7', fg: '#8A4B08', label: 'Черновик' },
-    completed: { bg: '#DCFCE7', fg: '#166534', label: 'Завершён' },
+    draft: { bg: '#E3F1EE', fg: '#145A50', label: 'Черновик' },
+    completed: { bg: '#1F7A6D', fg: '#FFFFFF', label: 'Завершён' },
   },
 };
 

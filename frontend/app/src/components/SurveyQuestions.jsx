@@ -120,3 +120,21 @@ export function periodLabel(r) {
   if (r.cadence === 'monthly') return dayjs(r.period_start).format('MMMM YYYY');
   return `${dayjs(r.period_start).format('D MMM')} – ${dayjs(r.period_end).format('D MMM YYYY')}`;
 }
+
+export const TONES = {
+  negative: { label: 'скорее негативный', short: 'негативный', cls: 'tone--neg' },
+  neutral: { label: 'нейтральный', short: 'нейтральный', cls: 'tone--neu' },
+  positive: { label: 'скорее позитивный', short: 'позитивный', cls: 'tone--pos' },
+};
+
+export function ToneChip({ analyses, short = false }) {
+  const list = analyses ?? [];
+  if (!list.length) return null;
+  const done = list.find((a) => a.status === 'completed' && a.result?.sentiment_label);
+  if (!done) {
+    if (list.some((a) => a.status === 'failed')) return null;
+    return <span className="tone-chip tone--wait">тон оценивается…</span>;
+  }
+  const t = TONES[done.result.sentiment_label];
+  return t ? <span className={`tone-chip ${t.cls}`}>{short ? t.short : t.label}</span> : null;
+}

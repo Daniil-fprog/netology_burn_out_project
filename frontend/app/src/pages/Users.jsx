@@ -142,7 +142,7 @@ export default function Users() {
       ),
     },
     { title: 'Педагог', key: 'teacher', render: (_, u) => (profilesByUser[u.id]?.length ? profilesByUser[u.id].map((t) => t.subject).join(', ') : <span className="muted">—</span>) },
-    { title: 'Статус', dataIndex: 'is_active', render: (v) => (v ? <span style={{ color: '#166534' }}>активен</span> : <span className="muted">отключён</span>) },
+    { title: 'Статус', dataIndex: 'is_active', render: (v) => (v ? <span style={{ color: '#145A50' }}>активен</span> : <span className="muted">отключён</span>) },
   ];
 
   const card = selected && <AccessCard key={selected.id} user={selected} schools={schools} profiles={profilesByUser[selected.id] ?? []} />;

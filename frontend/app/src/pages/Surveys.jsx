@@ -8,7 +8,7 @@ import {
   useSaveSurveyResponse, useSurvey, useSurveyList, useSurveyResponses,
 } from '../api/queries';
 import { PageHead } from '../components/common';
-import { SurveyForm, isAnswered } from '../components/SurveyQuestions';
+import { SurveyForm, ToneChip, isAnswered } from '../components/SurveyQuestions';
 
 const ORDER = ['daily', 'weekly', 'monthly'];
 const TAB_NAMES = { daily: 'День', weekly: 'Неделя', monthly: 'Месяц' };
@@ -101,8 +101,10 @@ export default function Surveys() {
   const loading = list.isPending || response === undefined || survey.isPending;
 
   return (
-    <div className="page page--narrow">
+    <div className="page page--surveys">
       <PageHead title="Анкеты" sub="Самочувствие за день, неделю и месяц" />
+      <div className="surveys-grid">
+      <div className="surveys-side">
 
       {list.isPending ? <Skeleton.Input active block style={{ height: 76, marginBottom: 12 }} /> : (
         <div className="survey-tabs" role="tablist" aria-label="Анкета">
@@ -120,7 +122,7 @@ export default function Surveys() {
         </div>
       )}
 
-      {loading ? <Card><Skeleton active paragraph={{ rows: 10 }} /></Card> : (
+      {!loading && (
         <>
           {response?.status === 'draft' && (
             <div className="survey-banner">
@@ -137,9 +139,23 @@ export default function Surveys() {
               <div>
                 <b>Анкета отправлена {dayjs(response.approved_at).format('D MMMM в HH:mm')}</b>
                 <div>Следующая — {tab.cadence === 'daily' ? 'завтра' : tab.cadence === 'weekly' ? 'на следующей неделе' : 'в следующем месяце'}. <Link to={`/history/${response.id}`}>Посмотреть ответы</Link></div>
+                {response.text_analyses?.length > 0 && (
+                  <div className="survey-banner-tone">Тон вашего комментария: <ToneChip analyses={response.text_analyses} /></div>
+                )}
               </div>
             </div>
           )}
+        </>
+      )}
+      <Link to="/history" className="history-link history-link--side">
+        <span>Мои прошлые анкеты</span>
+        <span>История →</span>
+      </Link>
+      </div>
+
+      <div className="surveys-main">
+      {loading ? <Card><Skeleton active paragraph={{ rows: 10 }} /></Card> : (
+        <>
 
           <Card styles={{ body: { padding: '4px 16px 16px' } }}>
             <div className="survey-title">
@@ -186,10 +202,8 @@ export default function Surveys() {
         </>
       )}
 
-      <Link to="/history" className="history-link">
-        <span>Мои прошлые анкеты</span>
-        <span>История →</span>
-      </Link>
+      </div>
+      </div>
     </div>
   );
 }

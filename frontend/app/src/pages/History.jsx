@@ -15,7 +15,7 @@ import { PageHead, StatusTag, fmtH } from '../components/common';
 import { TableSkeleton } from '../components/Skeletons';
 import ServerTable from '../components/ServerTable';
 import {
-  CADENCE_LABELS, ResponseStatus, ScoreSquare, periodLabel,
+  CADENCE_LABELS, ResponseStatus, ScoreSquare, periodLabel, ToneChip,
 } from '../components/SurveyQuestions';
 import { colors } from '../theme';
 
@@ -41,8 +41,8 @@ function Scores({ r }) {
 
 function TextCell({ r, own }) {
   if (!own) return <span className="muted">скрыт</span>;
-  const tone = r.text_analyses?.find((a) => a.status === 'completed')?.result?.sentiment_label;
-  return <span className="muted">{tone ? `есть · ${{ negative: 'негативный', neutral: 'нейтральный', positive: 'позитивный' }[tone]} тон` : 'есть'}</span>;
+  if (r.status !== 'approved' || !r.text_analyses?.length) return <span className="muted">{r.text_analyses?.length ? 'после отправки' : '—'}</span>;
+  return <ToneChip analyses={r.text_analyses} short />;
 }
 
 function ResponsesTab({ schoolId, isTeacher, canExport, teacherName, teacherOptions }) {
@@ -88,7 +88,7 @@ function ResponsesTab({ schoolId, isTeacher, canExport, teacherName, teacherOpti
     { title: 'Анкета', dataIndex: 'cadence', render: (v, r) => <span title={surveyTitle(r.survey_code)}>{CADENCE_LABELS[v] ?? v}</span> },
     { title: 'Статус', dataIndex: 'status', render: (v) => <ResponseStatus status={v} /> },
     { title: 'Ключевые оценки', key: 'scores', render: (_, r) => <Scores r={r} /> },
-    { title: 'Текст', key: 'text', render: (_, r) => <TextCell r={r} own={isTeacher} /> },
+    { title: isTeacher ? 'Тон текста' : 'Текст', key: 'text', render: (_, r) => <TextCell r={r} own={isTeacher} /> },
   ];
 
   return (
@@ -156,7 +156,7 @@ function ResponsesTab({ schoolId, isTeacher, canExport, teacherName, teacherOpti
               <Link key={r.id} to={`/history/${r.id}`} className="history-item">
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: 500 }}>{CADENCE_LABELS[r.cadence]} · {periodLabel(r)}</div>
-                  <div className="muted" style={{ fontSize: 13 }}>{!isTeacher && `${teacherName(r.teacher_id)} · `}<ResponseStatus status={r.status} /></div>
+                  <div className="muted history-item-meta">{!isTeacher && `${teacherName(r.teacher_id)} · `}<ResponseStatus status={r.status} />{isTeacher && r.status === 'approved' && <ToneChip analyses={r.text_analyses} short />}</div>
                 </div>
                 <Scores r={r} />
                 <RightOutlined className="muted" aria-hidden />
@@ -272,7 +272,7 @@ export default function History() {
   };
 
   return (
-    <div className={`page${isTeacher ? ' page--narrow' : ''}`}>
+    <div className="page">
       <PageHead
         title="История"
         sub={isTeacher ? 'Ваши анкеты и журналы нагрузки' : 'Анкеты и журналы нагрузки педагогов школы. Тексты ответов не показываются.'}
