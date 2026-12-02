@@ -10,7 +10,7 @@ import SearchInput from '../components/SearchInput';
 import { TableSkeleton } from '../components/Skeletons';
 import { colors } from '../theme';
 
-const EDITORS = ['head', 'group_head', 'system_admin'];
+const EDITORS = ['system_admin'];
 const GROUP_LABELS = {
   teaching: 'Учебная работа',
   teaching_support: 'Подготовка и проверка',
@@ -146,7 +146,7 @@ export default function WorkTypes() {
     <div className="page">
       <PageHead
         title="Виды работ"
-        sub="Справочник категорий для плана и факта. Учитель выбирает из него при вводе внеплановой работы."
+        sub="Справочник категорий работ. Учитель выбирает из него, когда вносит нагрузку за день."
         extra={canEdit && <Button type="primary" icon={<PlusOutlined />} onClick={() => setEditing({})}>Новая категория</Button>}
       />
 
@@ -167,7 +167,7 @@ export default function WorkTypes() {
             onChange={setStatus}
             options={[{ value: 'active', label: 'Активные' }, { value: 'archived', label: 'Архив' }]}
           />
-          {!canEdit && <span className="muted" style={{ fontSize: 13 }}>Изменять справочник могут глава и глава группы</span>}
+          {!canEdit && <span className="muted" style={{ fontSize: 13 }}>Изменять справочник может только администратор</span>}
         </div>
         {all.isPending ? <TableSkeleton rows={9} /> : (
           <Table

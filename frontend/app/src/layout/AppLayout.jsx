@@ -1,24 +1,17 @@
 import { useState } from 'react';
-import { Layout, Menu, Select, Avatar, Typography, Drawer, Button, Grid, Dropdown } from 'antd';
-import { MenuOutlined, ExperimentOutlined, LogoutOutlined } from '@ant-design/icons';
-import { Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Dropdown, Grid, Select } from 'antd';
+import {
+  DownOutlined, ExperimentOutlined, HomeOutlined, LeftOutlined, LogoutOutlined, RightOutlined, MoreOutlined,
+} from '@ant-design/icons';
+import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { sections } from '../routes';
 import { useSession, ROLE_LABELS } from '../session/SessionContext';
 import { API_MODE } from '../api/http';
-import { colors } from '../theme';
-
-const { Sider, Header, Content } = Layout;
+import { APP_NAME, APP_TAGLINE } from '../brand';
 
 const DEMO_LOGINS = { teacher: 'teacher', director: 'director', head: 'head', group_head: 'group_head', system_admin: 'admin' };
-
-function Brand() {
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '16px 20px', fontWeight: 600 }}>
-      <div style={{ width: 32, height: 32, borderRadius: 8, background: colors.primary, color: '#fff', display: 'grid', placeItems: 'center', fontSize: 15 }}>Н</div>
-      <span style={{ lineHeight: 1.2, fontSize: 15 }}>Нагрузка<br /><span className="muted" style={{ fontWeight: 400, fontSize: 13 }}>учителей</span></span>
-    </div>
-  );
-}
+const COLLAPSE_KEY = 'menu_collapsed';
+const initials = (name) => name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 
 function DevBanner() {
   const { role, login } = useSession();
@@ -38,82 +31,178 @@ function DevBanner() {
   );
 }
 
-export default function AppLayout() {
-  const { user, role, roleLabel, schools, school, setSchoolId, logout } = useSession();
-  const navigate = useNavigate();
-  const { pathname } = useLocation();
-  const screens = Grid.useBreakpoint();
-  const isDesktop = screens.lg;
-  const [drawerOpen, setDrawerOpen] = useState(false);
-
-  const items = sections
-    .filter((s) => s.roles.includes(role))
-    .map((s) => ({ key: s.path, icon: s.icon, label: s.label }));
-  const selected = items.find((i) => pathname.startsWith(i.key))?.key;
-
-  const menu = (
-    <Menu
-      mode="inline"
-      selectedKeys={selected ? [selected] : []}
-      items={items}
-      style={{ borderInlineEnd: 0 }}
-      onClick={({ key }) => { navigate(key); setDrawerOpen(false); }}
-    />
+function SchoolPicker({ dark, compact }) {
+  const { schools, school, setSchoolId } = useSession();
+  if (!school) return null;
+  const many = schools.length > 1;
+  const body = (
+    <button type="button" className={`school-pick${dark ? ' school-pick--dark' : ''}${compact ? ' school-pick--compact' : ''}`} disabled={!many} title={school.name} aria-label={compact ? `Школа: ${school.name}` : undefined}>
+      <HomeOutlined aria-hidden />
+      {!compact && (
+        <span className="school-pick-text">
+          <span className="school-pick-label">Школа</span>
+          <span className="school-pick-name">{school.name}</span>
+        </span>
+      )}
+      {many && !compact && <DownOutlined className="school-pick-arrow" aria-hidden />}
+    </button>
   );
+  if (!many) return body;
+  return (
+    <Dropdown
+      trigger={['click']}
+      menu={{ items: schools.map((s) => ({ key: s.id, label: s.name })), selectable: true, selectedKeys: [school.id], onClick: ({ key }) => setSchoolId(key) }}
+    >
+      {body}
+    </Dropdown>
+  );
+}
+
+function UserMenu({ collapsed }) {
+  const { user, roleLabel, school, logout } = useSession();
+  const [open, setOpen] = useState(false);
+  return (
+    <Dropdown
+      trigger={['click']}
+      open={open}
+      onOpenChange={setOpen}
+      placement={collapsed ? 'topLeft' : 'top'}
+      popupRender={() => (
+        <div className="user-menu">
+          <div className="user-menu-head">
+            <span className="avatar avatar--lg" aria-hidden>{initials(user.name)}</span>
+            <span className="user-menu-who">
+              <b>{user.name}</b>
+              <span>{roleLabel}</span>
+              {school && <span>{school.name}</span>}
+              <span className="user-menu-login">{user.login}</span>
+            </span>
+          </div>
+          <button type="button" className="user-menu-item" onClick={() => { setOpen(false); logout(); }}>
+            <LogoutOutlined aria-hidden /> Выйти из аккаунта
+          </button>
+        </div>
+      )}
+    >
+      <button type="button" className={`side-user${open ? ' side-user--open' : ''}`} aria-label={`Профиль: ${user.name}, ${roleLabel}`} title={collapsed ? user.name : undefined}>
+        <span className="avatar" aria-hidden>{initials(user.name)}</span>
+        <span className="side-user-text">
+          <span className="side-user-name">{user.name}</span>
+          <span className="side-user-role">{roleLabel}</span>
+        </span>
+        <MoreOutlined className="side-user-more" aria-hidden />
+      </button>
+    </Dropdown>
+  );
+}
+
+function Sidebar({ items, collapsed, onToggle }) {
+  const main = items.filter((s) => s.group !== 'ref');
+  const ref = items.filter((s) => s.group === 'ref');
+  const link = (s) => (
+    <NavLink key={s.key} to={s.path} className={({ isActive }) => `side-link${isActive ? ' side-link--on' : ''}`} title={collapsed ? s.label : undefined}>
+      <span className="side-link-icon" aria-hidden>{s.icon}</span>
+      <span className="side-link-label">{s.label}</span>
+    </NavLink>
+  );
+  return (
+    <div className="side-wrap">
+    <aside className={`side${collapsed ? ' side--collapsed' : ''}`}>
+      <div className="side-brand">
+        <span className="brand-tile">{APP_NAME[0]}</span>
+        <span className="side-brand-text">
+          <span className="side-brand-name">{APP_NAME}</span>
+          <span className="side-brand-tag">{APP_TAGLINE}</span>
+        </span>
+      </div>
+      <SchoolPicker dark compact={collapsed} />
+      <nav aria-label="Разделы" className="side-nav">
+        {ref.length > 0 && <span className="side-group">Разделы</span>}
+        {main.map(link)}
+        {ref.length > 0 && <span className="side-group">Справочники</span>}
+        {ref.map(link)}
+      </nav>
+      <div className="side-foot">
+        <UserMenu collapsed={collapsed} />
+      </div>
+    </aside>
+    <button type="button" className="side-collapse" onClick={onToggle} aria-label={collapsed ? 'Развернуть меню' : 'Свернуть меню'} aria-expanded={!collapsed} title={collapsed ? 'Развернуть меню' : 'Свернуть меню'}>
+      {collapsed ? <RightOutlined /> : <LeftOutlined />}
+    </button>
+    </div>
+  );
+}
+
+function MobileTop({ extra }) {
+  const { user, roleLabel, logout } = useSession();
+  const navigate = useNavigate();
+  return (
+    <header className="m-top">
+      <span className="brand-tile brand-tile--sm">{APP_NAME[0]}</span>
+      <span className="m-top-text">
+        <span className="m-top-name">{APP_NAME}</span>
+        <SchoolPicker dark compact={false} />
+      </span>
+      <Dropdown
+        trigger={['click']}
+        menu={{
+          items: [
+            { key: 'who', label: <span>{user.name}<br /><span className="muted" style={{ fontSize: 13 }}>{roleLabel}</span></span>, disabled: true },
+            { type: 'divider' },
+            ...extra.map((s) => ({ key: s.key, icon: s.icon, label: s.label, onClick: () => navigate(s.path) })),
+            ...(extra.length ? [{ type: 'divider' }] : []),
+            { key: 'logout', icon: <LogoutOutlined />, label: 'Выйти', onClick: logout },
+          ],
+        }}
+      >
+        <button type="button" className="m-top-user" aria-label={`Профиль: ${user.name}, ${roleLabel}`}>
+          <span className="avatar">{initials(user.name)}</span>
+        </button>
+      </Dropdown>
+    </header>
+  );
+}
+
+function TabBar({ items }) {
+  return (
+    <nav className="tabbar" aria-label="Разделы" style={{ gridTemplateColumns: `repeat(${items.length}, 1fr)` }}>
+      {items.map((s) => (
+        <NavLink key={s.key} to={s.path} className={({ isActive }) => `tab${isActive ? ' tab--on' : ''}`}>
+          <span className="tab-icon" aria-hidden>{s.icon}</span>
+          <span className="tab-label">{s.short ?? s.label}</span>
+        </NavLink>
+      ))}
+    </nav>
+  );
+}
+
+export default function AppLayout() {
+  const { role } = useSession();
+  const desktop = Grid.useBreakpoint().lg;
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem(COLLAPSE_KEY) === '1'; } catch { return false; }
+  });
+  const toggle = () => setCollapsed((c) => {
+    try { localStorage.setItem(COLLAPSE_KEY, c ? '0' : '1'); } catch { /* приватный режим */ }
+    return !c;
+  });
+  const items = sections.filter((s) => s.roles.includes(role));
+  const siderW = collapsed ? 76 : 264;
+  const main = items.filter((s) => s.group !== 'ref');
+  const tabs = main.length > 3 ? main : items;
+  const extra = items.filter((s) => !tabs.includes(s));
 
   return (
-    <Layout style={{ minHeight: '100vh' }}>
-      {isDesktop && (
-        <Sider width={248} style={{ borderRight: `1px solid ${colors.border}`, position: 'sticky', top: 0, height: '100vh' }}>
-          <Brand />
-          {menu}
-        </Sider>
-      )}
-      <Drawer open={!isDesktop && drawerOpen} onClose={() => setDrawerOpen(false)} placement="left" width={280} styles={{ body: { padding: 0 } }} title={null} closable={false}>
-        <Brand />
-        {menu}
-      </Drawer>
-      <Layout>
+    <div className="shell" style={{ '--sider-w': desktop ? `${siderW}px` : '0px', '--tabbar-h': desktop ? '0px' : '68px' }}>
+      {desktop && <Sidebar items={items} collapsed={collapsed} onToggle={toggle} />}
+      <div className="shell-main">
         {API_MODE === 'mock' && <DevBanner />}
-        <Header style={{ borderBottom: `1px solid ${colors.border}`, display: 'flex', alignItems: 'center', gap: 12, position: 'sticky', top: 0, zIndex: 10 }}>
-          {!isDesktop && <Button type="text" icon={<MenuOutlined />} aria-label="Меню" onClick={() => setDrawerOpen(true)} />}
-          {schools.length > 1 ? (
-            <Select
-              aria-label="Школа"
-              value={school?.id}
-              onChange={setSchoolId}
-              options={schools.map((s) => ({ value: s.id, label: s.name }))}
-              style={{ minWidth: 0, maxWidth: 360, flex: '0 1 360px' }}
-              popupMatchSelectWidth={false}
-            />
-          ) : (
-            school && <Typography.Text type="secondary" ellipsis style={{ minWidth: 0 }}>{school.name}</Typography.Text>
-          )}
-          <div style={{ flex: 1 }} />
-          <Dropdown
-            trigger={['click']}
-            menu={{
-              items: [
-                ...(screens.sm ? [] : [{ key: 'who', label: <span>{user.name}<br /><span className="muted" style={{ fontSize: 13 }}>{roleLabel}</span></span>, disabled: true }, { type: 'divider' }]),
-                { key: 'logout', icon: <LogoutOutlined />, label: 'Выйти', onClick: logout },
-              ],
-            }}
-          >
-            <button type="button" className="user-chip" aria-label={`Профиль: ${user.name}, ${roleLabel}`}>
-              {screens.sm && (
-                <span style={{ textAlign: 'right', lineHeight: 1.2, minWidth: 0 }}>
-                  <Typography.Text strong ellipsis style={{ display: 'block', fontSize: 14, maxWidth: 220 }}>{user.name}</Typography.Text>
-                  <Typography.Text type="secondary" style={{ fontSize: 13 }}>{roleLabel}</Typography.Text>
-                </span>
-              )}
-              <Avatar style={{ background: colors.soft, color: colors.primary, flex: 'none' }}>{user.name[0]}</Avatar>
-            </button>
-          </Dropdown>
-        </Header>
-        <Content>
+        {!desktop && <MobileTop extra={extra} />}
+        <main className="shell-content">
           <Outlet />
-        </Content>
-      </Layout>
-    </Layout>
+        </main>
+      </div>
+      {!desktop && <TabBar items={tabs} />}
+    </div>
   );
 }
