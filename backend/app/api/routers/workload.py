@@ -7,7 +7,8 @@ from fastapi import (
     HTTPException,
     Query,
 )
-from sqlalchemy.orm import Session
+from sqlalchemy import case, extract, func
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.security import get_current_user
 from app.core.access import (
@@ -65,39 +66,57 @@ def daily(
     if date_from > report_date_to:
         raise HTTPException(status_code=422, detail="date_from позже date_to")
 
-    rows = daily_rows(
-        db,
-        school_id,
-        teacher_id,
-        date_from,
-        report_date_to,
-        own_teacher_id is not None,
+    log = DailyWorkLogModel
+    query = db.query(log, TeacherModel).join(
+        TeacherModel, TeacherModel.id == log.teacher_id
+    ).filter(
+        TeacherModel.school_id == school_id,
+        log.work_date.between(date_from, report_date_to),
     )
+    if teacher_id:
+        query = query.filter(log.teacher_id == teacher_id)
 
-    rows.sort(key=lambda x: x["work_date"], reverse=sort == "date_desc")
+    # Aggregate entries per log first so multiple entries count as one observed day.
+    entry = ActualWorkEntryModel
+    days = query.with_entities(
+        log.id, log.work_date, log.status,
+        func.coalesce(func.sum(entry.duration_hours), 0).label("hours"),
+    ).outerjoin(entry, entry.daily_log_id == log.id).group_by(
+        log.id, log.work_date, log.status
+    ).subquery()
+    weekend = extract("dow", days.c.work_date).in_([0, 6])
+    completed = days.c.status == DailyLogStatus.COMPLETED
+    count, hours, weekend_hours, completed_days = db.query(
+        func.count(days.c.id),
+        func.sum(days.c.hours),
+        func.sum(case((weekend, days.c.hours), else_=0)),
+        func.sum(case((completed, 1), else_=0)),
+    ).one()
 
-    result = paginate(rows, page_no, page_size)
-    result.update(
-        {
-            "date_from": date_from,
-            "date_to": report_date_to,
-            "summary": {
-                "actual_hours": sum(row["actual"]["total_hours"] or 0 for row in rows),
-                "weekend_hours": sum(
-                    row["actual"]["total_hours"] or 0
-                    for row in rows
-                    if date.fromisoformat(row["work_date"]).weekday() >= 5
-                ),
-                "observed_days": len(rows),
-                "completed_days": sum(
-                    1
-                    for row in rows
-                    if row["actual"]["status"] == DailyLogStatus.COMPLETED
-                ),
-            },
-        }
-    )
-    return result
+    def serialize(pair):
+        record, teacher = pair
+        row = daily_dict(teacher, record)
+        if own_teacher_id is None:
+            row["actual"].pop("comment", None)
+            for item in row["actual"]["entries"]:
+                item.pop("comment", None)
+        return row
+
+    order = log.work_date.asc() if sort == "date_asc" else log.work_date.desc()
+    query = query.options(
+        selectinload(log.entries).joinedload(entry.work_type)
+    ).order_by(order, log.id)
+    return {
+        **paginate(query, page_no, page_size, serialize, total=count),
+        "date_from": date_from,
+        "date_to": report_date_to,
+        "summary": {
+            "actual_hours": float(hours or 0),
+            "weekend_hours": float(weekend_hours or 0),
+            "observed_days": count,
+            "completed_days": completed_days or 0,
+        },
+    }
 
 
 @router.post("/schools/{school_id}/workload/daily", status_code=201)
@@ -271,35 +290,5 @@ def patch_actual(
     )
     db.commit()
 
-    rows = daily_rows(db, school_id, log.teacher_id, log.work_date, log.work_date, True)
-
-    return rows[0]
-
-
-def daily_rows(
-    db: Session,
-    school_id: str,
-    teacher_id: str | None,
-    date_from: date | None,
-    date_to: date | None,
-    comments: bool,
-) -> list[dict]:
-    """Return actual workload rows using MVP tables only."""
-    teachers_query = db.query(TeacherModel).filter_by(school_id=school_id)
-    if teacher_id:
-        teachers_query = teachers_query.filter_by(id=teacher_id)
-    teachers_by_id = {item.id: item for item in teachers_query.all()}
-    logs = db.query(DailyWorkLogModel).filter(
-        DailyWorkLogModel.teacher_id.in_(teachers_by_id or [""])
-    )
-    if date_from:
-        logs = logs.filter(DailyWorkLogModel.work_date >= date_from)
-    if date_to:
-        logs = logs.filter(DailyWorkLogModel.work_date <= date_to)
-    rows = [daily_dict(teachers_by_id[log.teacher_id], log) for log in logs.all()]
-    if not comments:
-        for row in rows:
-            row["actual"].pop("comment", None)
-            for entry in row["actual"]["entries"]:
-                entry.pop("comment", None)
-    return rows
+    db.refresh(log)
+    return daily_dict(own_teacher, log)

@@ -114,8 +114,8 @@ def list_teachers(
     if subject:
         query = query.filter(TeacherModel.subject == subject)
 
-    teachers = [
-        {
+    def serialize(teacher: TeacherModel) -> dict:
+        return {
             "id": teacher.id,
             "user_id": teacher.user_id,
             "external_id": teacher.external_id,
@@ -123,7 +123,5 @@ def list_teachers(
             "subject": teacher.subject,
             "is_active": teacher.is_active,
         }
-        for teacher in query.order_by(TeacherModel.external_id).all()
-    ]
 
-    return paginate(teachers, page_no, page_size)
+    return paginate(query.order_by(TeacherModel.external_id), page_no, page_size, serialize)

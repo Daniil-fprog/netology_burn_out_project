@@ -427,9 +427,7 @@ body { background: #F4F7F6; color: #1E2B28; -webkit-font-smoothing: antialiased;
 .side-foot { margin-top: auto; border-top: 1px solid rgba(255,255,255,0.14); padding-top: 12px; }
 .side-user { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px; border: 0; border-radius: 12px; background: none; color: #fff; font: inherit; text-align: left; cursor: pointer; }
 .side-user:hover, .side-user--open { background: rgba(255,255,255,0.1); }
-.side-user-more { font-size: 18px; color: #A6D3CB; }
 .side--collapsed .side-user { justify-content: center; padding: 6px 0; }
-.side--collapsed .side-user-more { display: none; }
 .avatar--lg { width: 44px; height: 44px; font-size: 16px; }
 .user-menu { width: 260px; background: #fff; border-radius: 14px; box-shadow: 0 12px 32px rgba(20, 43, 40, 0.18); padding: 8px; border: 1px solid #DCE5E2; }
 .user-menu-head { display: flex; gap: 12px; align-items: center; padding: 8px 8px 12px; border-bottom: 1px solid #EEF2F1; margin-bottom: 6px; }

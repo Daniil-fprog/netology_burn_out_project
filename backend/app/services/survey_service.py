@@ -246,7 +246,7 @@ def validate_answers(
     return result
 
 
-def response_dict(response: SurveyResponseModel, include_comments: bool = True) -> dict:
+def response_dict(response: SurveyResponseModel, include_comments: bool = False) -> dict:
     """Формирует безопасное API-представление прохождения опроса и NLP-анализа."""
 
     answers = {}
@@ -270,7 +270,7 @@ def response_dict(response: SurveyResponseModel, include_comments: bool = True) 
             "error_code": item.error_code,
             "analyzed_at": item.analyzed_at,
         }
-        for item in response.analyses
+        for item in (response.analyses if include_comments else ())
         if not item.stale
     ]
     return {

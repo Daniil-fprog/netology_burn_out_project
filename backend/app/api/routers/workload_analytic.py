@@ -30,6 +30,21 @@ from app.services.workload_service import total
 router = APIRouter(tags=["Workload analytics"])
 
 
+def expected_surveys(start: date, end: date) -> dict[str, int]:
+    """Будни и затронутые календарные недели и месяцы, включая границы."""
+    if start > end:
+        return {"daily": 0, "weekly": 0, "monthly": 0}
+    days = (end - start).days + 1
+    weeks, remainder = divmod(days, 7)
+    return {
+        "daily": weeks * 5 + sum(
+            (start.weekday() + i) % 7 < 5 for i in range(remainder)
+        ),
+        "weekly": (start.weekday() + days - 1) // 7 + 1,
+        "monthly": (end.year - start.year) * 12 + end.month - start.month + 1,
+    }
+
+
 @router.get("/schools/{school_id}/survey-analytics/completion")
 def completion(
     school_id: str,
@@ -39,7 +54,7 @@ def completion(
     db: Session = Depends(get_db),
     user: UserModel = Depends(get_current_user),
 ):
-    """Рассчитывает число ожидаемых и подтверждённых опросов и процент заполнения."""
+    """Рассчитывает число ожидаемых и подтверждённых опросов по периодичности."""
 
     require_school_access(db, user.id, school_id, SURVEY_ROLES)
     if date_from > date_to:
@@ -76,6 +91,7 @@ def completion(
                 "teacher_key": pseudo(teacher.id),
                 "completed": completed,
                 "by_cadence": counts,
+                "expected": expected_surveys(calculation_date_from, date_to),
             }
         )
     return {"date_from": date_from, "date_to": date_to, "items": items}

@@ -21,18 +21,6 @@ const HOME = '#F0BE8C';
 const sum = (arr, f) => arr.reduce((s, x) => s + (f(x) ?? 0), 0);
 const DAILY_ROWS = [['fatigue_score', 'Усталость'], ['stress_score', 'Стресс'], ['emotional_exhaustion_today', 'Истощение']];
 
-function expectedSurveys(from, to) {
-  let days = 0;
-  const weeks = new Set();
-  const months = new Set();
-  for (let d = from; !d.isAfter(to, 'day'); d = d.add(1, 'day')) {
-    if (d.isoWeekday() <= 5) days += 1;
-    weeks.add(d.startOf('isoWeek').format('YYYY-MM-DD'));
-    months.add(d.format('YYYY-MM'));
-  }
-  return { daily: days, weekly: weeks.size, monthly: months.size };
-}
-
 function DayChart({ days }) {
   const max = Math.max(8, ...days.map((d) => d.total ?? 0));
   const cols = { gridTemplateColumns: `96px repeat(${days.length}, minmax(26px, 1fr))` };
@@ -165,7 +153,7 @@ export default function TeacherAnalytics() {
     }
     const types = Object.values(byType).sort((a, b) => b.total - a.total);
 
-    const exp = expectedSurveys(range[0], range[1]);
+    const exp = completion.data.items[0]?.expected ?? { daily: 0, weekly: 0, monthly: 0 };
     const got = completion.data.items[0]?.by_cadence ?? { daily: 0, weekly: 0, monthly: 0 };
     const expTotal = exp.daily + exp.weekly + exp.monthly;
     const gotTotal = Math.min(got.daily, exp.daily) + Math.min(got.weekly, exp.weekly) + Math.min(got.monthly, exp.monthly);

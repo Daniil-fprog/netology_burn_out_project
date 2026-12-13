@@ -145,12 +145,24 @@ const definition = (s) => {
   return clone(rest);
 };
 
+function expectedSurveys(from, to) {
+  let days = 0;
+  const weeks = new Set();
+  const months = new Set();
+  for (let d = from; !d.isAfter(to, 'day'); d = d.add(1, 'day')) {
+    if (d.isoWeekday() <= 5) days += 1;
+    weeks.add(d.startOf('isoWeek').format('YYYY-MM-DD'));
+    months.add(d.format('YYYY-MM'));
+  }
+  return { daily: days, weekly: weeks.size, monthly: months.size };
+}
+
 function responseDict(r, includeComments) {
   const survey = surveyByCode(r.survey_code, r.survey_version);
   const textCodes = new Set(survey.questions.filter((x) => x.type === 'long_text').map((x) => x.id));
   const answers = Object.fromEntries(Object.entries(r.answers).filter(([k]) => includeComments || !textCodes.has(k)));
   const { answers: _, text_analyses: ta, ...rest } = r;
-  return clone({ ...rest, answers, text_analyses: ta.filter((a) => !a.stale) });
+  return clone({ ...rest, answers, text_analyses: includeComments ? ta.filter((a) => !a.stale) : [] });
 }
 
 function validateAnswers(survey, answers) {
@@ -230,7 +242,17 @@ const routes = [
   },
   {
     method: 'GET', path: '/api/v1/users/me',
-    handle: ({ user }) => { const { _password, ...out } = user; return clone(out); },
+    handle: ({ user }) => {
+      const { _password, ...out } = user;
+      const schools = db.schools
+        .filter((s) => isAdmin(user) || (db.access[user.id] ?? []).includes(s.id))
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map(({ id, name, external_code }) => {
+          const teacher = findOwnTeacher(user, id);
+          return { id, name, external_code, teacher_id: teacher?.is_active ? teacher.id : null };
+        });
+      return clone({ ...out, schools, roles: rolesOf(user) });
+    },
   },
   {
     method: 'GET', path: '/api/v1/users',
@@ -486,7 +508,7 @@ const routes = [
         .filter((r) => (!query.survey_code || r.survey_code === query.survey_code) && (!query.status || r.status === query.status))
         .filter((r) => (!query.date_from || r.assessment_date >= query.date_from) && (!query.date_to || r.assessment_date <= query.date_to))
         .sort((a, b) => b.assessment_date.localeCompare(a.assessment_date))
-        .map((r) => responseDict(r, own === r.teacher_id));
+        .map((r) => responseDict(r, findOwnTeacher(user, params.schoolId)?.id === r.teacher_id));
       return page(rows, query);
     },
   },
@@ -530,7 +552,7 @@ const routes = [
       const r = db.responses.find((x) => x.id === params.id && x.school_id === params.schoolId);
       if (!r) throw new ApiError(404, 'Ответ не найден');
       r.status = 'deactivated';
-      return responseDict(r, true);
+      return responseDict(r, findOwnTeacher(user, params.schoolId)?.id === r.teacher_id);
     },
   },
   {
@@ -548,7 +570,7 @@ const routes = [
           for (const r of db.responses) {
             if (r.teacher_id === t.id && r.status === 'approved' && r.assessment_date >= from && r.assessment_date <= query.date_to) by[r.cadence] += 1;
           }
-          return { teacher_id: t.id, teacher_key: `key-${t.id.toLowerCase()}`, completed: by.daily + by.weekly + by.monthly, by_cadence: by };
+          return { teacher_id: t.id, teacher_key: `key-${t.id.toLowerCase()}`, completed: by.daily + by.weekly + by.monthly, by_cadence: by, expected: expectedSurveys(dayjs(from), dayjs(query.date_to)) };
         });
       return { date_from: query.date_from, date_to: query.date_to, items };
     },

@@ -1,17 +1,20 @@
-"""Helpers for paginated API responses."""
+"""SQL pagination for filtered, deterministically ordered queries."""
 
-from typing import TypeVar
+from collections.abc import Callable
+
+from sqlalchemy.orm import Query
 
 
-Item = TypeVar("Item")
-
-
-def paginate(items: list[Item], page: int, page_size: int) -> dict:
-    """Return one page of items in the common API response format."""
-    start = (page - 1) * page_size
+def paginate(
+    query: Query, page: int, page_size: int, serialize: Callable, *, total: int | None = None
+) -> dict:
+    if total is None:
+        total = query.order_by(None).count()
+    offset = (page - 1) * page_size
+    rows = query.offset(offset).limit(page_size).all() if offset < total else []
     return {
         "page": page,
         "page_size": page_size,
-        "total": len(items),
-        "items": items[start : start + page_size],
+        "total": total,
+        "items": [serialize(row) for row in rows],
     }

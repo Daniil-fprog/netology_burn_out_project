@@ -259,8 +259,9 @@ def approve_response(
     else:
         require_school_access(db, user.id, school_id, {RoleCode.SYSTEM_ADMIN})
         item = get_response(db, school_id, response_id)
+        own_teacher = find_user_teacher_in_school(db, user.id, school_id)
         if item.status == SurveyResponseStatus.DEACTIVATED:
-            return response_dict(item, True)
+            return response_dict(item, own_teacher is not None and own_teacher.id == item.teacher_id)
         item.status = SurveyResponseStatus.DEACTIVATED
         action = AuditAction.DEACTIVATE
 
@@ -276,7 +277,7 @@ def approve_response(
     )
     db.commit()
     db.refresh(item)
-    return response_dict(item, True)
+    return response_dict(item, own_teacher is not None and own_teacher.id == item.teacher_id)
 
 
 @router.post("/schools/{school_id}/survey-responses/{response_id}/corrections")
@@ -376,11 +377,12 @@ def responses(
         q = q.filter(SurveyResponseModel.assessment_date >= date_from)
     if date_to:
         q = q.filter(SurveyResponseModel.assessment_date <= date_to)
-    rows = q.order_by(SurveyResponseModel.assessment_date.desc()).all()
+    own = find_user_teacher_in_school(db, user.id, school_id)
     return paginate(
-        [response_dict(x, own_teacher_id == x.teacher_id) for x in rows],
+        q.order_by(SurveyResponseModel.assessment_date.desc(), SurveyResponseModel.id),
         page,
         page_size,
+        lambda item: response_dict(item, own is not None and own.id == item.teacher_id),
     )
 
 

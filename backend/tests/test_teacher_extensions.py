@@ -139,7 +139,7 @@ def test_completion_period_starts_from_teacher_creation_date(
         "monthly": 0,
     }
     assert result["completed"] == 1
-    assert "expected" not in result
+    assert result["expected"] == {"daily": 6, "weekly": 2, "monthly": 1}
     assert "completion_rate" not in result
 
     before_creation = client.get(
@@ -151,6 +151,7 @@ def test_completion_period_starts_from_teacher_creation_date(
     assert before_creation.status_code == 200
     before_creation_result = before_creation.json()["items"][0]
     assert before_creation_result["completed"] == 0
+    assert before_creation_result["expected"] == {"daily": 0, "weekly": 0, "monthly": 0}
 
 
 def test_analytic_helpers_pseudonymize_and_protect_spreadsheet_cells():
@@ -188,7 +189,7 @@ def test_text_analysis_task_is_enqueued_in_redis(monkeypatch):
 
 
 def test_survey_response_approve_and_admin_deactivate(
-    client, db_session, test_user, auth_headers, monkeypatch
+    client, db_session, test_user, auth_headers, monkeypatch, other_user
 ):
     assessment_date = date(2026, 11, 18)
     monkeypatch.setattr(
@@ -443,6 +444,32 @@ def test_survey_response_approve_and_admin_deactivate(
     db_session.add(UserRoleModel(user_id=test_user.id, role_id=admin_role.id))
     db_session.commit()
 
+    db_session.add(UserRoleModel(user_id=other_user.id, role_id=admin_role.id))
+    db_session.commit()
+    token = client.post(
+        "/api/v1/users/login", json={"login": other_user.login, "password": "otherpass123"}
+    ).json()["access_token"]
+    admin_headers = {"Authorization": f"Bearer {token}"}
+    root = f"/api/v1/schools/{school.id}"
+    detail = f"{root}/survey-responses/{response_id}"
+
+    def assert_private(data):
+        assert "today_workload_feeling" not in data["answers"]
+        assert data["text_analyses"] == []
+        assert data["answers"]["main_overload_source"] == "teaching"
+
+    assert_private(client.get(detail, headers=admin_headers).json())
+    assert_private(client.get(f"{root}/survey-responses", headers=admin_headers).json()["items"][0])
+    combined = client.get(
+        f"{root}/teachers/{teacher.id}/workload-and-wellbeing",
+        headers=admin_headers,
+        params={"date_from": "2026-11-18", "date_to": "2026-11-18"},
+    )
+    assert_private(combined.json()[0]["surveys"][0])
+    own = client.get(detail, headers=auth_headers).json()
+    assert own["text_analyses"]
+    assert own["answers"] == corrected_answers
+
     reversed_export_period = client.get(
         f"/api/v1/schools/{school.id}/surveys/exports",
         headers=auth_headers,
@@ -467,11 +494,17 @@ def test_survey_response_approve_and_admin_deactivate(
 
     deactivate_response = client.post(
         f"/api/v1/schools/{school.id}/survey-responses/{response_id}/approve",
-        headers=auth_headers,
+        headers=admin_headers,
         json={"status": SurveyResponseStatus.DEACTIVATED.value},
     )
     assert deactivate_response.status_code == 200
     assert deactivate_response.json()["status"] == SurveyResponseStatus.DEACTIVATED
+
+    assert_private(deactivate_response.json())
+    repeated = client.post(
+        f"{detail}/approve", headers=admin_headers, json={"status": "deactivated"}
+    )
+    assert_private(repeated.json())
 
     correction_after_deactivation = client.post(
         f"/api/v1/schools/{school.id}/survey-responses/{response_id}/corrections",
@@ -569,6 +602,29 @@ def test_daily_workload_returns_one_date_or_period_report(
     assert len(report["items"]) == 1
     assert report["items"][0]["actual"]["entries"] == [created_entry]
 
+    second = client.post(
+        f"/api/v1/schools/{school.id}/workload/daily",
+        headers=auth_headers,
+        json={
+            "teacher_id": teacher.id, "work_date": "2026-11-23",
+            "day_type": "Учебный день", "status": "completed",
+            "entries": [
+                {"duration_hours": 1, "work_type_id": work_type.id, "location": "home"},
+                {"duration_hours": 2, "work_type_id": work_type.id, "location": "school"},
+            ],
+        },
+    )
+    assert second.status_code == 201
+    page = client.get(
+        f"/api/v1/schools/{school.id}/workload/daily", headers=auth_headers,
+        params={"date_from": "2026-11-21", "date_to": "2026-11-23", "page_size": 1, "page": 2},
+    ).json()
+    assert page["total"] == 2
+    assert [item["work_date"] for item in page["items"]] == ["2026-11-21"]
+    assert page["summary"] == {
+        "actual_hours": 6.0, "weekend_hours": 3.0, "observed_days": 2, "completed_days": 2
+    }
+
     reversed_period = client.get(
         f"/api/v1/schools/{school.id}/workload/daily",
         headers=auth_headers,
@@ -582,3 +638,35 @@ def test_daily_workload_returns_one_date_or_period_report(
         params={"date_from": "2026-11-22", "date_to": "2026-11-21"},
     )
     assert reversed_analytics_period.status_code == 422
+
+
+def test_me_limits_schools_and_returns_roles(client, db_session, test_user, auth_headers):
+    school = SchoolModel(name="Assigned")
+    role = RoleModel(code=RoleCode.TEACHER, name="Teacher")
+    db_session.add_all([role, school, SchoolModel(name="Other")])
+    db_session.flush()
+    teacher = TeacherModel(
+        school_id=school.id, user_id=test_user.id, external_id="me", subject="Math"
+    )
+    db_session.add_all([
+        teacher, UserRoleModel(user_id=test_user.id, role_id=role.id),
+        UserSchoolAccessModel(user_id=test_user.id, school_id=school.id),
+    ])
+    db_session.commit()
+    me = client.get("/api/v1/users/me", headers=auth_headers).json()
+    assert me["roles"] == ["teacher"]
+    assert me["schools"] == [{
+        "id": school.id, "name": school.name, "external_code": None, "teacher_id": teacher.id
+    }]
+    assert "password_hash" not in me
+
+
+def test_expected_surveys_at_month_and_week_boundaries():
+    from app.api.routers.workload_analytic import expected_surveys
+
+    assert expected_surveys(date(2026, 1, 31), date(2026, 2, 1)) == {
+        "daily": 0, "weekly": 1, "monthly": 2
+    }
+    assert expected_surveys(date(2026, 12, 31), date(2027, 1, 4)) == {
+        "daily": 3, "weekly": 2, "monthly": 2
+    }

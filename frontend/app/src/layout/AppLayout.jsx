@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Dropdown, Grid, Select } from 'antd';
 import {
-  DownOutlined, ExperimentOutlined, HomeOutlined, LeftOutlined, LogoutOutlined, RightOutlined, MoreOutlined,
+  DownOutlined, ExperimentOutlined, HomeOutlined, LeftOutlined, LogoutOutlined, RightOutlined,
 } from '@ant-design/icons';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { sections } from '../routes';
@@ -90,7 +90,6 @@ function UserMenu({ collapsed }) {
           <span className="side-user-name">{user.name}</span>
           <span className="side-user-role">{roleLabel}</span>
         </span>
-        <MoreOutlined className="side-user-more" aria-hidden />
       </button>
     </Dropdown>
   );
