@@ -141,14 +141,17 @@ function AccessCard({ user, schools, profiles }) {
 
       <div className="side-card-section">
         <div className="side-field-label">Профиль педагога</div>
-        {profiles.map((p) => (
-          <div key={p.id}>
-            {schools.find((s) => s.id === p.school_id)?.name} · {p.subject}
-            {teacher && memberships.isSuccess && !memberships.data.includes(p.school_id) && !admin && (
-              <Alert type="warning" message="Для работы преподавателем выдайте доступ к школе профиля." />
-            )}
-          </div>
-        ))}
+        {profiles.map((p) => {
+          const schoolName = schools.find((s) => s.id === p.school_id)?.name;
+          return (
+            <div key={p.id}>
+              {schoolName} · {p.subject}
+              {teacher && memberships.isSuccess && !memberships.data.includes(p.school_id) && !admin && (
+                <Alert type="warning" message={`Для работы преподавателем необходимо предоставить доступ к школе «${schoolName}».`} />
+              )}
+            </div>
+          );
+        })}
         {!profiles.length && !teacher && <span className="muted">Профиль не создан</span>}
         {!profiles.length && teacher && (
           <>
