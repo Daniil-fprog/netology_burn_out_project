@@ -47,12 +47,16 @@ def update_work_type(db: Session, work_type_id: str, data: WorkTypeUpdate, actor
         raise HTTPException(status_code=404, detail="Тип работы не найден")
     
     changes = data.model_dump(exclude_unset=True)
+    after = data.model_dump(exclude_unset=True, mode="json")
+    if changes.get("is_active") is True and item.archived_at is not None:
+        changes["archived_at"] = None
+        after["archived_at"] = None
     before = {field: str(getattr(item, field)) for field in changes}
     
     for field, value in changes.items():
         setattr(item, field, value)
     
-    db.add(AuditEventModel(actor_id=actor_id, action=AuditAction.UPDATE, entity_type=AuditEntityType.WORK_TYPE, entity_id=item.id, changes={"before": before, "after": data.model_dump(exclude_unset=True, mode="json")}))
+    db.add(AuditEventModel(actor_id=actor_id, action=AuditAction.UPDATE, entity_type=AuditEntityType.WORK_TYPE, entity_id=item.id, changes={"before": before, "after": after}))
     db.commit()
     db.refresh(item)
     
