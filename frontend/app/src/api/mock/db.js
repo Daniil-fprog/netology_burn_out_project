@@ -1,67 +1,63 @@
+// Демо-данные заглушки в формате таблиц MVP 1
 import dayjs from 'dayjs';
 import isoWeek from 'dayjs/plugin/isoWeek';
+import catalog from './surveys.json';
 
 dayjs.extend(isoWeek);
 
 export const TODAY = dayjs().format('YYYY-MM-DD');
-
-export const ACADEMIC_HOUR = 0.75;
+const STAMP = '2026-09-01T09:00:00Z';
 
 // Пароль у всех демо-пользователей: demo
 export const users = [
-  { id: 1, name: 'Белова Ирина В.', login: 'teacher', roles: ['teacher'] },
-  { id: 2, name: 'Кузнецов Андрей М.', login: 'director', roles: ['director'] },
-  { id: 3, name: 'Лебедева Наталья О.', login: 'head', roles: ['head'] },
-  { id: 4, name: 'Морозов Виктор Е.', login: 'group_head', roles: ['group_head'] },
-  { id: 5, name: 'Системный администратор', login: 'admin', roles: ['system_admin'] },
-].map((u) => ({ ...u, phone: null, is_active: true, created_at: '2026-09-01T09:00:00', updated_at: '2026-09-01T09:00:00' }));
+  { id: 1, name: 'Белова Ирина В.', login: 'teacher' },
+  { id: 2, name: 'Кузнецов Андрей М.', login: 'director' },
+  { id: 3, name: 'Лебедева Наталья О.', login: 'head' },
+  { id: 4, name: 'Морозов Виктор Е.', login: 'group_head' },
+  { id: 5, name: 'Даниил', login: 'admin' },
+  { id: 6, name: 'Новиков Пётр', login: 'newbie' },
+].map((u) => ({ ...u, phone: null, is_active: true, created_at: STAMP, updated_at: STAMP }));
 
-export const schoolGroups = [{ id: 'G1', name: 'Северный округ', school_ids: ['S101', 'S102'] }];
+export const roles = { 1: ['teacher'], 2: ['director'], 3: ['head'], 4: ['group_head'], 5: ['system_admin'], 6: [] };
+export const access = { 1: ['S1'], 2: ['S1'], 3: ['S1', 'S2'], 4: ['S1', 'S2'], 5: [], 6: [] };
 
 export const schools = [
-  { id: 'S101', name: 'МБОУ «Школа № 101 — Демонстрационная»', external_code: 'DEMO-SCHOOL-101', group_id: 'G1' },
-  { id: 'S102', name: 'МБОУ «Школа № 102 — Демонстрационная»', external_code: 'DEMO-SCHOOL-102', group_id: 'G1' },
+  { id: 'S1', name: 'Школа № 101', external_code: 'school-101', created_at: STAMP, updated_at: STAMP },
+  { id: 'S2', name: 'Гимназия № 9', external_code: 'gym-9', created_at: STAMP, updated_at: STAMP },
 ];
-
-export const schoolAccess = { 1: ['S101'], 2: ['S101'], 3: ['S101', 'S102'], 4: ['S101', 'S102'], 5: [] };
 
 const wt = (id, code, name, category_group, complexity_weight, requires_comment = false) => ({
-  id, code, name, category_group, complexity_weight, requires_comment,
-  is_active: true, description: null, archived_at: null, created_at: '2026-09-01T09:00:00', updated_at: '2026-09-01T09:00:00',
+  id, code, name, category_group, complexity_weight: complexity_weight.toFixed(4), requires_comment,
+  is_active: true, description: null, archived_at: null, created_at: STAMP, updated_at: STAMP,
 });
 export const workTypes = [
-  wt('WT1', 'lessons', 'Проведение уроков', 'teaching', 0.25),
+  wt('WT1', 'lessons', 'Проведение уроков', 'teaching', 0.1),
   wt('WT2', 'substitutions', 'Замены', 'teaching', 0.1),
   wt('WT3', 'preparation', 'Подготовка к уроку', 'teaching_support', 0.15),
-  wt('WT4', 'grading', 'Проверка работ', 'teaching_support', 0.12),
+  wt('WT4', 'grading', 'Проверка работ', 'teaching_support', 0.1),
   wt('WT5', 'documentation', 'Документация', 'administrative', 0.1),
-  wt('WT6', 'parent_communication', 'Общение с родителями', 'communication', 0.14),
+  wt('WT6', 'parent_communication', 'Работа с родителями', 'communication', 0.1),
   wt('WT7', 'class_management', 'Классное руководство', 'student_support', 0.1),
-  wt('WT8', 'meetings_methodology', 'Совещания и методическая работа', 'professional_development', 0.08),
-  wt('WT9', 'other', 'Прочее', 'other', 0, true),
+  wt('WT8', 'meetings_methodology', 'Совещания и методработа', 'professional_development', 0.1),
+  wt('WT9', 'other', 'Другое', 'other', 0.05, true),
 ];
-const WT = Object.fromEntries(workTypes.map((w) => [w.code, w.id]));
+const WT = Object.fromEntries(workTypes.map((w) => [w.code, w]));
 
 const teacherSeed = [
-  ['T001', 'S101', 'Абрамова Елена С.', 'Математика', 12, 18, false, 0.9, null],
-  ['T002', 'S101', 'Белова Ирина В.', 'Русский язык и литература', 18, 18, true, 1.6, 1],
-  ['T003', 'S101', 'Волков Дмитрий А.', 'Английский язык', 24, 18, false, 0.8, null],
-  ['T004', 'S101', 'Григорьева Анна П.', 'История', 18, 18, true, 1.0, null],
-  ['T005', 'S101', 'Дьяченко Олег Н.', 'Физика', 20, 18, false, 1.0, null],
-  ['T006', 'S101', 'Ершова Мария К.', 'Начальные классы', 20, 20, true, 1.3, null],
-  ['T101', 'S102', 'Жукова Светлана Р.', 'Математика', 22, 18, true, 1.1, null],
-  ['T102', 'S102', 'Зайцев Павел И.', 'Информатика', 16, 18, false, 0.7, null],
-  ['T103', 'S102', 'Иванова Ольга Д.', 'Русский язык и литература', 20, 18, true, 1.5, null],
+  ['T1', 'S1', 'Белова Ирина В.', 'Русский язык', 1, 1.5],
+  ['T2', 'S1', 'Гусев Алексей П.', 'Физика', null, 0.8],
+  ['T3', 'S1', 'Морозова Елена С.', 'Начальные классы', null, 1.2],
+  ['T4', 'S1', 'Тарасов Дмитрий М.', 'История', null, 1.0],
+  ['T5', 'S1', 'Абрамова Ольга Н.', 'Математика', null, 1.1],
+  ['T6', 'S2', 'Жукова Светлана Р.', 'Математика', null, 1.1],
+  ['T7', 'S2', 'Зайцев Павел И.', 'Информатика', null, 0.7],
 ];
-export const teachers = teacherSeed.map(([id, school_id, full_name, subject, contract, rate, classTeacher, gradingLoad, user_id]) => ({
-  id, school_id, external_id: id, full_name, subject, is_active: true, user_id,
-  _classTeacher: classTeacher, _gradingLoad: gradingLoad,
+export const teachers = teacherSeed.map(([id, school_id, full_name, subject, user_id, load]) => ({
+  id, school_id, user_id, external_id: `t-${id.slice(1).padStart(3, '0')}`, full_name, subject, is_active: true,
+  created_at: dayjs(TODAY).subtract(8, 'week').format('YYYY-MM-DDT09:00:00[Z]'), _load: load,
 }));
-export const norms = teacherSeed.map(([id, , , , contract, rate]) => ({
-  id: `N-${id}`, teacher_id: id, effective_from: '2026-09-01', effective_to: null,
-  contract_teaching_hours_per_week: contract, standard_teaching_hours_per_rate: rate,
-  comment: null, plan_source: 'IMPORT_teacher_norms.xlsx', source_import_id: 'I1',
-}));
+
+export const surveys = catalog.surveys.map((s) => ({ ...s, status: 'published', is_current: true }));
 
 function mulberry32(seed) {
   return function rand() {
@@ -71,121 +67,124 @@ function mulberry32(seed) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-const rand = mulberry32(20261111);
-const r2 = (x) => Math.round(x * 100) / 100;
-
-const START = dayjs(TODAY).subtract(5, 'week').startOf('isoWeek');
-const END = dayjs(TODAY).endOf('isoWeek');
-
-export const planItems = [];
-export const dailyLogs = [];
-export const surveyResponses = [];
+const rand = mulberry32(20261202);
+const pick = (arr) => arr[Math.floor(rand() * arr.length)];
+const q = (x) => Math.round(x * 2) / 2;
+const clamp = (v) => Math.max(1, Math.min(5, Math.round(v)));
 
 let seq = 1;
-const nextId = (p) => `${p}${seq++}`;
+export const nextId = (p) => `${p}-${seq++}`;
 
-for (let d = START; !d.isAfter(END); d = d.add(1, 'day')) {
-  const dow = d.isoWeekday();
-  if (dow > 5) continue;
-  const date = d.format('YYYY-MM-DD');
-  for (const t of teachers) {
-    const n = norms.find((x) => x.teacher_id === t.id);
-    const contract = n.contract_teaching_hours_per_week;
-    const lessons = Math.floor(contract / 5) + (dow - 1 < contract % 5 ? 1 : 0);
-    const plan = [
-      ['lessons', r2(lessons * ACADEMIC_HOUR), `${lessons} ур.`],
-      ['preparation', r2(lessons * 0.33)],
-      ['grading', r2(lessons * 0.22 * t._gradingLoad)],
-      ['documentation', 0.35],
-      ['parent_communication', 0.1],
-    ];
-    if (t._classTeacher) plan.push(['class_management', 0.3]);
-    if (dow === 1) plan.push(['meetings_methodology', 1.0]);
-    const items = plan.map(([code, hours, comment], i) => ({
-      id: nextId('P'), plan_version_id: 'PV1', teacher_id: t.id, work_type_id: WT[code], work_date: date,
-      day_type: 'Учебный день', subject: code === 'lessons' ? t.subject : null, duration_hours: hours,
-      sequence_no: i + 1, comment: comment ?? null,
-    }));
-    planItems.push(...items);
-
-    if (!d.isBefore(dayjs(TODAY), 'day')) continue;
-    if (rand() < 0.08) continue;
-    const overrun = 1 + t._gradingLoad * 0.15 + (rand() - 0.4) * 0.35;
-    const entries = items.map((p) => {
-      const isLesson = p.work_type_id === WT.lessons;
-      const hours = isLesson ? p.duration_hours : r2(Math.max(0, p.duration_hours * (overrun + (rand() - 0.5) * 0.4)));
-      const home = [WT.preparation, WT.grading].includes(p.work_type_id) && rand() < 0.65;
-      return { id: nextId('E'), planned_work_item_id: p.id, work_type_id: p.work_type_id, duration_hours: hours, location: home ? 'home' : 'school', comment: null };
-    });
-    if (rand() < 0.3) {
-      const code = ['substitutions', 'parent_communication', 'other'][Math.floor(rand() * 3)];
-      entries.push({
-        id: nextId('E'), planned_work_item_id: null, work_type_id: WT[code], duration_hours: r2(0.5 + rand()),
-        location: 'school', comment: code === 'other' ? 'Школьное мероприятие' : null,
-      });
-    }
-    const daysAgo = dayjs(TODAY).diff(d, 'day');
-    const completed = !(daysAgo <= 3 && rand() < 0.5);
-    dailyLogs.push({
-      id: nextId('L'), teacher_id: t.id, work_date: date, day_type: 'Учебный день',
-      status: completed ? 'completed' : 'draft', comment: null,
-      completed_at: completed ? d.hour(21).format('YYYY-MM-DDTHH:mm:ss') : null,
-      updated_at: d.hour(21).format('YYYY-MM-DDTHH:mm:ss'),
-      entries,
-    });
-
-    if (rand() < 0.8) {
-      const load = entries.reduce((s, e) => s + e.duration_hours, 0);
-      const planned = items.reduce((s, p) => s + p.duration_hours, 0);
-      const strain = Math.min(1, Math.max(0, (load - planned) / 3 + load / 14));
-      const sc = (bias = 0) => Math.min(5, Math.max(1, Math.round(1 + strain * 3.2 + bias + (rand() - 0.5) * 1.4)));
-      surveyResponses.push({
-        id: nextId('R'), school_id: t.school_id, teacher_id: t.id, survey_code: 'daily_checkin', survey_version: '1.0.0',
-        cadence: 'daily', assessment_date: date, period_start: date, period_end: date, comment_reference_date: date,
-        status: 'submitted', source: 'web_form', lock_version: 1,
-        submitted_at: d.hour(21).minute(30).format('YYYY-MM-DDTHH:mm:ss'),
-        answers: {
-          fatigue_score: sc(0.3), stress_score: sc(0), workload_perception: sc(0.2),
-          emotional_exhaustion_today: sc(-0.3), recovery_capacity: 6 - sc(0), control_over_tasks: 6 - sc(-0.2),
-          main_overload_source: t._gradingLoad > 1.2 ? 'grading' : ['teaching', 'documentation', 'communication'][Math.floor(rand() * 3)],
-          today_workload_feeling: strain > 0.6
-            ? 'Большой объём проверки, после уроков осталось много заданий.'
-            : 'Нагрузка ощущалась умеренной, удалось закончить задачи вовремя.',
-        },
-      });
-    }
-  }
+export function period(cadence, date) {
+  const d = dayjs(date);
+  if (cadence === 'daily') return [date, date];
+  if (cadence === 'weekly') return [d.startOf('isoWeek').format('YYYY-MM-DD'), d.endOf('isoWeek').format('YYYY-MM-DD')];
+  return [d.startOf('month').format('YYYY-MM-DD'), d.endOf('month').format('YYYY-MM-DD')];
 }
 
-// форма batch_dict из backend; created_by_name — в backend нет (нужно для колонки «Пользователь»)
-const imp = (id, file, daysAgo, mode, total, created, updated, skipped, status) => ({
-  id, school_id: 'S101', original_filename: file, sha256: 'mock', status, mode, effective_from: '2026-09-01',
-  rows_total: total, rows_created: created, rows_updated: updated, rows_skipped: skipped, validation_report: null,
-  imported_at: dayjs(TODAY).subtract(daysAgo, 'day').hour(10).format('YYYY-MM-DDTHH:mm:ss'), created_by_name: 'Кузнецов Андрей М.',
-});
-export const imports = [
-  imp('I3', 'plan_nov_w2.xlsx', 3, 'upsert', 152, 140, 12, 0, 'completed'),
-  imp('I2', 'plan_nov_w1.xlsx', 10, 'insert_only', 132, 128, 0, 4, 'completed'),
-  imp('I1', 'norms_2026_27.xlsx', 40, 'insert_only', 6, 6, 0, 0, 'completed'),
+export const dailyLogs = [];
+export const responses = [];
+
+const COMMENTS = [
+  'Три контрольных подряд, проверяла до ночи. Устала, но коллега подменила на дежурстве.',
+  'Обычный день, всё успела.',
+  'Две замены и совещание после уроков, к вечеру сил не осталось.',
+  'Спокойно, дети работали хорошо.',
+  'Много бумажной работы, отчёт в последний момент.',
 ];
 
-users.push({ id: 6, name: 'Петров Сергей Л.', login: 'petrov', roles: ['teacher'], phone: null, is_active: false, created_at: '2026-09-01T09:00:00', updated_at: '2026-10-20T12:00:00' });
-schoolAccess[6] = ['S102'];
-export const groupAccess = { 4: ['G1'] };
+function nlp(text) {
+  const neg = /устал|сил не|ночи|последний момент/i.test(text);
+  const pos = /хорошо|спокойно|успела/i.test(text);
+  const score = neg ? 22 + Math.round(rand() * 15) : pos ? 70 + Math.round(rand() * 20) : 45 + Math.round(rand() * 10);
+  const label = score < 35 ? 'negative' : score > 65 ? 'positive' : 'neutral';
+  const confidence = score < 35 ? Math.round(((35 - score) / 35) * 50 + 50) : score > 65 ? Math.round(((score - 65) / 35) * 50 + 50) : Math.round((Math.abs(score - 50) / 15) * 50);
+  return { sentiment_label: label, sentiment_score: score, model_confidence: confidence };
+}
 
-norms.push({
-  id: 'N-T002-old', teacher_id: 'T002', effective_from: '2025-09-01', effective_to: '2026-08-31',
-  contract_teaching_hours_per_week: 16, standard_teaching_hours_per_rate: 18, comment: null, plan_source: 'IMPORT_teacher_norms_2025.xlsx', source_import_id: null,
-});
+export function analysesFor(response, codes) {
+  return codes.map((code) => ({
+    id: nextId('A'), answer_id: `${response.id}-${code}`, question_code: code, status: 'completed',
+    model_name: 'tfidf-logreg', model_version: '1.0', schema_version: '1',
+    result: nlp(response.answers[code]), error_code: null, analyzed_at: response.updated_at,
+  }));
+}
 
-export const exportJobs = [
-  { id: 'X3', user_id: 3, report: 'surveys', params: { school_ids: ['S101', 'S102'], date_from: dayjs(TODAY).subtract(1, 'month').startOf('month').format('YYYY-MM-DD'), date_to: dayjs(TODAY).subtract(1, 'month').endOf('month').format('YYYY-MM-DD'), format: 'xlsx' }, status: 'ready', created_at: dayjs(TODAY).subtract(1, 'day').hour(16).format('YYYY-MM-DDTHH:mm:ss'), expires_at: dayjs(TODAY).add(6, 'day').format('YYYY-MM-DDTHH:mm:ss') },
-  { id: 'X2', user_id: 3, report: 'ml_dataset', params: { school_ids: ['S101', 'S102'], date_from: '2026-09-01', date_to: '2026-10-31', format: 'csv' }, status: 'ready', created_at: dayjs(TODAY).subtract(2, 'day').hour(11).format('YYYY-MM-DDTHH:mm:ss'), expires_at: dayjs(TODAY).add(5, 'day').format('YYYY-MM-DDTHH:mm:ss') },
-  { id: 'X1', user_id: 3, report: 'plan', params: { school_ids: ['S102'], date_from: '2026-10-01', date_to: '2026-10-31', format: 'xlsx' }, status: 'expired', created_at: dayjs(TODAY).subtract(12, 'day').hour(9).format('YYYY-MM-DDTHH:mm:ss'), expires_at: dayjs(TODAY).subtract(5, 'day').format('YYYY-MM-DDTHH:mm:ss') },
-];
+function makeResponse(t, survey, date, status, answers) {
+  const [ps, pe] = period(survey.cadence, date);
+  const at = `${date}T10:${String(10 + Math.floor(rand() * 40)).padStart(2, '0')}:00Z`;
+  const r = {
+    id: nextId('R'), school_id: t.school_id, teacher_id: t.id, survey_code: survey.code, survey_version: survey.version,
+    cadence: survey.cadence, assessment_date: date, period_start: ps, period_end: pe, comment_reference_date: date,
+    status, source: 'web_form', consent_given: true, consented_at: at, approved_at: status === 'approved' ? at : null,
+    lock_version: 1, created_at: at, updated_at: at, answers,
+  };
+  const texts = survey.questions.filter((x) => x.type === 'long_text' && answers[x.id]).map((x) => x.id);
+  r.text_analyses = analysesFor(r, texts);
+  return r;
+}
 
-export const accessAudit = [
-  { id: 'A1', user_id: 3, at: '2026-09-01T09:12:00', actor: 'Системный администратор', text: 'назначена роль «Глава»' },
-  { id: 'A2', user_id: 3, at: '2026-09-01T09:13:00', actor: 'Системный администратор', text: 'добавлены школы № 101, 102' },
-  { id: 'A3', user_id: 6, at: '2026-10-20T12:00:00', actor: 'Системный администратор', text: 'вход заблокирован' },
-];
+function scaleAnswers(survey, base) {
+  const a = {};
+  for (const x of survey.questions) {
+    if (x.type === 'integer_scale') a[x.id] = clamp(base + (rand() - 0.5) * 1.6);
+    else if (x.type === 'single_choice') a[x.id] = pick(x.options).value;
+    else if (x.required || rand() > 0.5) a[x.id] = pick(COMMENTS);
+  }
+  return a;
+}
+
+const START = dayjs(TODAY).subtract(6, 'week').startOf('isoWeek');
+const [daily, weekly, monthly] = surveys;
+
+for (const t of teachers) {
+  for (let d = START; d.isBefore(dayjs(TODAY).add(1, 'day'), 'day'); d = d.add(1, 'day')) {
+    const date = d.format('YYYY-MM-DD');
+    const weekend = d.isoWeekday() > 5;
+    const isToday = date === TODAY;
+    if (!isToday && rand() < (weekend ? 0.55 : 0.12)) continue;
+    const entries = [];
+    const add = (code, h, location = 'school', comment = null) => {
+      if (h > 0) entries.push({ id: nextId('E'), work_type_id: WT[code].id, duration_hours: q(h), location, comment });
+    };
+    if (!weekend) {
+      add('lessons', 3.5 + rand() * 2.5);
+      if (rand() < 0.25) add('substitutions', 0.75 + rand() * 1.5, 'school', pick(['7 «Б»', '5 «А», литература', null]));
+      add('preparation', (0.5 + rand() * 1.5) * t._load, rand() < 0.6 ? 'home' : 'school');
+      add('grading', (0.5 + rand() * 2) * t._load, rand() < 0.7 ? 'home' : 'school');
+      if (rand() < 0.4) add('documentation', 0.5 + rand());
+      if (rand() < 0.3) add('parent_communication', 0.5 + rand() * 0.5, rand() < 0.5 ? 'home' : 'school');
+      if (rand() < 0.2) add('meetings_methodology', 1 + rand());
+    } else {
+      add('grading', 1 + rand() * 2.5 * t._load, 'home');
+      if (rand() < 0.4) add('preparation', 1 + rand() * 1.5, 'home');
+    }
+    const status = isToday ? 'draft' : rand() < 0.9 ? 'completed' : 'draft';
+    const stamp = `${date}T12:00:00Z`;
+    dailyLogs.push({
+      id: nextId('L'), teacher_id: t.id, work_date: date, day_type: weekend ? 'Выходной' : 'Учебный день', status,
+      comment: rand() < 0.15 ? pick(['Совещание затянулось.', 'Открытый урок.', null]) : null,
+      completed_at: status === 'completed' ? stamp : null, completed_by: status === 'completed' ? t.user_id : null,
+      entries, created_at: stamp, updated_at: stamp,
+    });
+
+    if (isToday || weekend || rand() < 0.2) continue;
+    const total = entries.reduce((s, e) => s + e.duration_hours, 0);
+    responses.push(makeResponse(t, daily, date, 'approved', scaleAnswers(daily, 1.5 + total / 3.2)));
+  }
+  for (let w = START; w.isBefore(dayjs(TODAY).startOf('isoWeek')); w = w.add(1, 'week')) {
+    if (rand() < 0.2) continue;
+    responses.push(makeResponse(t, weekly, w.add(4, 'day').format('YYYY-MM-DD'), 'approved', scaleAnswers(weekly, 2.5 + rand())));
+  }
+  const lastMonth = dayjs(TODAY).subtract(1, 'month').endOf('month');
+  responses.push(makeResponse(t, monthly, lastMonth.format('YYYY-MM-DD'), 'approved', scaleAnswers(monthly, 3)));
+}
+
+// у демо-учителя сегодня черновик ежедневной анкеты
+{
+  const t = teachers[0];
+  const r = makeResponse(t, daily, TODAY, 'draft', scaleAnswers(daily, 4));
+  r.text_analyses = r.text_analyses.map((a) => ({ ...a, status: 'pending', result: null, analyzed_at: null }));
+  responses.push(r);
+  responses.find((x) => x.teacher_id === 'T4' && x.status === 'approved').status = 'deactivated';
+}

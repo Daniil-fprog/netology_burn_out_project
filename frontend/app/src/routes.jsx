@@ -1,26 +1,24 @@
 import {
-  DashboardOutlined, TableOutlined, ClockCircleOutlined, SmileOutlined, LineChartOutlined,
-  BankOutlined, TagsOutlined, FileExcelOutlined, TeamOutlined,
+  ClockCircleOutlined, SmileOutlined, HistoryOutlined, LineChartOutlined, BankOutlined, TagsOutlined, TeamOutlined,
 } from '@ant-design/icons';
 
-const MANAGERS = ['director', 'head', 'group_head'];
+const HEADS = ['head', 'group_head'];
+const ALL = ['teacher', 'director', ...HEADS, 'system_admin'];
 
 export const sections = [
-  { key: 'dashboard', path: '/dashboard', label: 'Плановая нагрузка', icon: <DashboardOutlined />, roles: MANAGERS },
-  { key: 'plans', path: '/workload/plans', label: 'Управление планом', icon: <TableOutlined />, roles: MANAGERS },
-  { key: 'my-workload', path: '/my/workload', label: 'Моя нагрузка', icon: <ClockCircleOutlined />, roles: ['teacher'], narrow: true },
-  { key: 'my-survey', path: '/my/surveys/daily', label: 'Самочувствие', icon: <SmileOutlined />, roles: ['teacher'], narrow: true },
-  { key: 'analytics', path: '/analytics/teachers', label: 'Аналитика', icon: <LineChartOutlined />, roles: ['teacher', 'head', 'group_head'] },
-  { key: 'schools', path: '/schools', label: 'Школы и педагоги', icon: <BankOutlined />, roles: MANAGERS },
-  { key: 'work-types', path: '/settings/work-types', label: 'Виды работ', icon: <TagsOutlined />, roles: [...MANAGERS, 'system_admin'] },
-  { key: 'reports', path: '/reports', label: 'Отчёты и экспорт', icon: <FileExcelOutlined />, roles: ['teacher', ...MANAGERS] },
-  { key: 'users', path: '/settings/users', label: 'Пользователи и права', icon: <TeamOutlined />, roles: ['system_admin'] },
+  { key: 'users', path: '/settings/users', label: 'Пользователи', icon: <TeamOutlined />, roles: ['system_admin'] },
+  { key: 'my-workload', path: '/my/workload', label: 'Моя нагрузка', short: 'Нагрузка', icon: <ClockCircleOutlined />, roles: ['teacher'], narrow: true },
+  { key: 'my-surveys', path: '/my/surveys', label: 'Анкеты', icon: <SmileOutlined />, roles: ['teacher'], narrow: true },
+  { key: 'schools', path: '/schools', label: 'Школы и педагоги', short: 'Школы', icon: <BankOutlined />, roles: ['director', ...HEADS, 'system_admin'] },
+  { key: 'history', path: '/history', label: 'История', icon: <HistoryOutlined />, roles: ['teacher', ...HEADS, 'system_admin'] },
+  { key: 'analytics', path: '/analytics/teachers', label: 'Аналитика', icon: <LineChartOutlined />, roles: ['teacher', ...HEADS, 'system_admin'] },
+  { key: 'work-types', path: '/settings/work-types', label: 'Виды работ', icon: <TagsOutlined />, roles: ALL, group: 'ref' },
 ];
 
 export const homePath = {
   teacher: '/my/workload',
-  director: '/dashboard',
-  head: '/dashboard',
-  group_head: '/dashboard',
+  director: '/schools',
+  head: '/schools',
+  group_head: '/schools',
   system_admin: '/settings/users',
 };

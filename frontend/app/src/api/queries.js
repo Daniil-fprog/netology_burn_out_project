@@ -1,43 +1,74 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  adminApi, dashboardApi, exportsApi, importsApi, schoolsApi, plansApi, surveysApi, teachersApi, workloadApi, workTypesAdminApi, workTypesApi,
+  analyticsApi, schoolsApi, surveysApi, usersApi, workloadApi, workTypesApi,
 } from './endpoints';
 
-export const qk = {
-  workTypes: (includeArchived) => ['work-types', { includeArchived }],
-  teachers: (schoolId, params) => ['schools', schoolId, 'teachers', params],
-  imports: (schoolId, params) => ['schools', schoolId, 'imports', params],
-  daily: (schoolId, params) => ['schools', schoolId, 'daily', params],
-  dashboard: (schoolId, params) => ['schools', schoolId, 'dashboard', params],
-  planItems: (schoolId, params) => ['schools', schoolId, 'plan-items', params],
-  survey: (schoolId, code) => ['schools', schoolId, 'surveys', code],
-  surveyResponses: (schoolId, params) => ['schools', schoolId, 'survey-responses', params],
-};
-
 export const useWorkTypes = ({ includeArchived = false } = {}) => useQuery({
-  queryKey: qk.workTypes(includeArchived),
+  queryKey: ['work-types', { includeArchived }],
   queryFn: ({ signal }) => workTypesApi.list({ includeArchived }, { signal }),
   staleTime: 10 * 60_000,
 });
 
-export const useTeachers = (schoolId, params) => useQuery({
-  queryKey: qk.teachers(schoolId, params),
-  queryFn: ({ signal }) => teachersApi.list(schoolId, params, { signal }),
-  enabled: Boolean(schoolId),
-  placeholderData: keepPreviousData,
+export const useWorkTypeMutations = () => {
+  const qc = useQueryClient();
+  const onSuccess = () => qc.invalidateQueries({ queryKey: ['work-types'] });
+  return {
+    save: useMutation({
+      mutationFn: ({ id, body }) => (id ? workTypesApi.update(id, body) : workTypesApi.create(body)),
+      onSuccess,
+    }),
+    archive: useMutation({ mutationFn: (id) => workTypesApi.archive(id), onSuccess }),
+    restore: useMutation({ mutationFn: (id) => workTypesApi.update(id, { is_active: true }), onSuccess }),
+  };
+};
+
+export const useSchools = () => useQuery({
+  queryKey: ['schools-list'],
+  queryFn: ({ signal }) => schoolsApi.list({ signal }),
+  staleTime: 5 * 60_000,
 });
 
-export const useImports = (schoolId, params) => useQuery({
-  queryKey: qk.imports(schoolId, params),
-  queryFn: ({ signal }) => importsApi.list(schoolId, params, { signal }),
-  enabled: Boolean(schoolId),
-  placeholderData: keepPreviousData,
-});
-
-export const useDailyRange = (schoolId, { dateFrom, dateTo, teacherId, pageSize = 31 }, { enabled = true } = {}) => useQuery({
-  queryKey: qk.daily(schoolId, { dateFrom, dateTo, teacherId, pageSize }),
-  queryFn: ({ signal }) => workloadApi.daily(schoolId, { dateFrom, dateTo, teacherId, sort: 'date_asc', pageSize }, { signal }),
+export const useTeachers = (schoolId, params, { enabled = true } = {}) => useQuery({
+  queryKey: ['schools', schoolId, 'teachers', params],
+  queryFn: ({ signal }) => schoolsApi.teachers(schoolId, params, { signal }),
   enabled: Boolean(schoolId) && enabled,
+  placeholderData: keepPreviousData,
+});
+
+export const useAllTeachers = (schoolId, opts) => useTeachers(schoolId, { page: 1, pageSize: 200 }, opts);
+
+export function useSchoolAdmin() {
+  const qc = useQueryClient();
+  return {
+    createSchool: useMutation({
+      mutationFn: (body) => schoolsApi.create(body),
+      onSuccess: () => {
+        qc.invalidateQueries({ queryKey: ['schools-list'] });
+        qc.invalidateQueries({ queryKey: ['session'] });
+      },
+    }),
+    createTeacher: useMutation({
+      mutationFn: ({ schoolId, body }) => schoolsApi.createTeacher(schoolId, body),
+      onSuccess: (_, { schoolId }) => qc.invalidateQueries({ queryKey: ['schools', schoolId, 'teachers'] }),
+    }),
+    addMember: useMutation({
+      mutationFn: ({ schoolId, body }) => schoolsApi.addMember(schoolId, body),
+      onSuccess: (_, { schoolId }) => qc.invalidateQueries({ queryKey: ['schools', schoolId] }),
+    }),
+  };
+}
+
+export const useUsers = ({ enabled = true } = {}) => useQuery({
+  queryKey: ['users'],
+  queryFn: ({ signal }) => usersApi.list({ signal }),
+  enabled,
+  staleTime: 30_000,
+});
+
+export const useDailyRange = (schoolId, { dateFrom, dateTo, teacherId, sort = 'date_asc', page = 1, pageSize = 200 }, { enabled = true } = {}) => useQuery({
+  queryKey: ['schools', schoolId, 'daily', { dateFrom, dateTo, teacherId, sort, page, pageSize }],
+  queryFn: ({ signal }) => workloadApi.daily(schoolId, { dateFrom, dateTo, teacherId, sort, page, pageSize }, { signal }),
+  enabled: Boolean(schoolId && dateFrom) && enabled,
   placeholderData: keepPreviousData,
   staleTime: 30_000,
 });
@@ -46,143 +77,81 @@ export function useSaveDay(schoolId) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ recordId, body }) => (recordId
-      ? workloadApi.patchDay(schoolId, recordId, body)
-      : workloadApi.createDay(schoolId, body)),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['schools', schoolId, 'daily'] }),
+      ? workloadApi.patch(schoolId, recordId, body)
+      : workloadApi.create(schoolId, body)),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['schools', schoolId] }),
   });
 }
 
-export const useSurvey = (schoolId, code) => useQuery({
-  queryKey: qk.survey(schoolId, code),
-  queryFn: ({ signal }) => surveysApi.get(schoolId, code, { signal }),
+export const useSurveyList = (schoolId) => useQuery({
+  queryKey: ['schools', schoolId, 'surveys'],
+  queryFn: ({ signal }) => surveysApi.list(schoolId, { signal }),
+  enabled: Boolean(schoolId),
+  staleTime: 60 * 60_000,
+});
+
+export const useSurvey = (schoolId, code, version) => useQuery({
+  queryKey: ['schools', schoolId, 'surveys', code, version ?? 'current'],
+  queryFn: ({ signal }) => (version
+    ? surveysApi.version(schoolId, code, version, { signal })
+    : surveysApi.get(schoolId, code, { signal })),
   enabled: Boolean(schoolId && code),
   staleTime: 60 * 60_000,
 });
 
 export const useSurveyResponses = (schoolId, params, { enabled = true } = {}) => useQuery({
-  queryKey: qk.surveyResponses(schoolId, params),
+  queryKey: ['schools', schoolId, 'survey-responses', params],
   queryFn: ({ signal }) => surveysApi.responses(schoolId, params, { signal }),
   enabled: Boolean(schoolId) && enabled,
   placeholderData: keepPreviousData,
 });
 
+const nlpPending = (r) => r?.text_analyses?.some((a) => a.status === 'pending' || a.status === 'processing');
+
+export const useSurveyResponse = (schoolId, id) => useQuery({
+  queryKey: ['schools', schoolId, 'survey-responses', 'one', id],
+  queryFn: ({ signal }) => surveysApi.response(schoolId, id, { signal }),
+  enabled: Boolean(schoolId && id),
+  refetchInterval: (q) => (nlpPending(q.state.data) ? 4000 : false),
+});
+
 export function useSaveSurveyResponse(schoolId) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ responseId, create, answers, submit }) => {
-      if (!responseId) return surveysApi.create(schoolId, { ...create, answers, status: submit ? 'submitted' : 'draft' });
-      const draft = await surveysApi.patchDraft(schoolId, responseId, answers);
-      return submit ? surveysApi.submit(schoolId, responseId) : draft;
+    mutationFn: async ({ responseId, surveyCode, surveyVersion, answers, submit }) => {
+      // answers не переданы — отправляем сохранённый черновик как есть
+      const saved = responseId
+        ? (answers ? await surveysApi.correct(schoolId, responseId, { description: 'Правка черновика', answers }) : { id: responseId })
+        : await surveysApi.create(schoolId, {
+          survey_code: surveyCode, survey_version: surveyVersion, source: 'web_form', consent_given: true, answers,
+        });
+      return submit ? surveysApi.setStatus(schoolId, saved.id, 'approved') : saved;
     },
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ['schools', schoolId, 'survey-responses'] });
+      qc.invalidateQueries({ queryKey: ['schools', schoolId, 'analytics'] });
+    },
+  });
+}
+
+export function useDeactivateResponse(schoolId) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id) => surveysApi.setStatus(schoolId, id, 'deactivated'),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['schools', schoolId, 'survey-responses'] }),
   });
 }
 
-export const useWorkTypeMutations = () => {
-  const qc = useQueryClient();
-  const onSuccess = () => qc.invalidateQueries({ queryKey: ['work-types'] });
-  return {
-    save: useMutation({
-      mutationFn: ({ id, body }) => (id ? workTypesAdminApi.update(id, body) : workTypesAdminApi.create(body)),
-      onSuccess,
-    }),
-    archive: useMutation({ mutationFn: (id) => workTypesAdminApi.archive(id), onSuccess }),
-    restore: useMutation({ mutationFn: (id) => workTypesAdminApi.update(id, { is_active: true }), onSuccess }),
-  };
-};
-
-export const usePlannedDashboard = (schoolId, params) => useQuery({
-  queryKey: qk.dashboard(schoolId, params),
-  queryFn: ({ signal }) => dashboardApi.planned(schoolId, params, { signal }),
-  enabled: Boolean(schoolId && params.dateFrom && params.dateTo),
+export const useCompletion = (schoolId, params, { enabled = true } = {}) => useQuery({
+  queryKey: ['schools', schoolId, 'analytics', 'completion', params],
+  queryFn: ({ signal }) => analyticsApi.completion(schoolId, params, { signal }),
+  enabled: Boolean(schoolId && params.dateFrom) && enabled,
   placeholderData: keepPreviousData,
 });
 
-export const usePlanItems = (schoolId, params) => useQuery({
-  queryKey: qk.planItems(schoolId, params),
-  queryFn: ({ signal }) => plansApi.items(schoolId, params, { signal }),
-  enabled: Boolean(schoolId),
+export const useWorkloadAndWellbeing = (schoolId, teacherId, params) => useQuery({
+  queryKey: ['schools', schoolId, 'analytics', 'ww', teacherId, params],
+  queryFn: ({ signal }) => analyticsApi.workloadAndWellbeing(schoolId, teacherId, params, { signal }),
+  enabled: Boolean(schoolId && teacherId && params.dateFrom),
   placeholderData: keepPreviousData,
 });
-
-export const useAllTeachers = (schoolId) => useTeachers(schoolId, { page: 1, pageSize: 200 });
-
-export function useImportMutations(schoolId) {
-  const qc = useQueryClient();
-  return {
-    validate: useMutation({ mutationFn: (form) => plansApi.validate(schoolId, form) }),
-    commit: useMutation({
-      mutationFn: (form) => plansApi.import(schoolId, form),
-      onSuccess: () => qc.invalidateQueries({ queryKey: ['schools', schoolId] }),
-    }),
-  };
-}
-
-export const useSchools = () => useQuery({
-  queryKey: ['schools-list'],
-  queryFn: ({ signal }) => schoolsApi.list({ signal }),
-  staleTime: 5 * 60_000,
-});
-
-export const useTeacherNorms = (schoolId, teacherId) => useQuery({
-  queryKey: ['schools', schoolId, 'teachers', teacherId, 'norms'],
-  queryFn: ({ signal }) => schoolsApi.norms(schoolId, teacherId, { signal }),
-  enabled: Boolean(schoolId && teacherId),
-});
-
-export function useAddTeacher(schoolId) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (body) => schoolsApi.addTeacher(schoolId, body),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['schools', schoolId, 'teachers'] });
-      qc.invalidateQueries({ queryKey: ['schools-list'] });
-    },
-  });
-}
-
-export const useExportJobs = (params) => useQuery({
-  queryKey: ['exports', params],
-  queryFn: ({ signal }) => exportsApi.list(params, { signal }),
-  placeholderData: keepPreviousData,
-  refetchInterval: (q) => (q.state.data?.items.some((j) => j.status === 'running') ? 3000 : false),
-});
-
-export function useCreateExport() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (body) => exportsApi.create(body),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['exports'] }),
-  });
-}
-
-export const useAdminUsers = (params) => useQuery({
-  queryKey: ['admin', 'users', params],
-  queryFn: ({ signal }) => adminApi.users(params, { signal }),
-  placeholderData: keepPreviousData,
-});
-
-export const useAdminDirectory = () => useQuery({
-  queryKey: ['admin', 'directory'],
-  queryFn: async ({ signal }) => {
-    const [schools, groups] = await Promise.all([adminApi.schools({ signal }), adminApi.groups({ signal })]);
-    return { schools, groups };
-  },
-  staleTime: 5 * 60_000,
-});
-
-export const useUserAudit = (userId) => useQuery({
-  queryKey: ['admin', 'audit', userId],
-  queryFn: ({ signal }) => adminApi.audit(userId, { signal }),
-  enabled: Boolean(userId),
-});
-
-export function useAdminMutations() {
-  const qc = useQueryClient();
-  const onSuccess = () => qc.invalidateQueries({ queryKey: ['admin'] });
-  return {
-    setAccess: useMutation({ mutationFn: ({ userId, body }) => adminApi.setAccess(userId, body), onSuccess }),
-    block: useMutation({ mutationFn: ({ userId, unblock }) => adminApi.block(userId, unblock), onSuccess }),
-    create: useMutation({ mutationFn: (body) => adminApi.create(body), onSuccess }),
-  };
-}
