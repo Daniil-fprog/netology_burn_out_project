@@ -24,6 +24,7 @@ export const schoolsApi = {
   teachers: (schoolId, { subject, page = 1, pageSize = 50 } = {}, opts) => request('GET', `${school(schoolId)}/teachers`, {
     ...opts, query: { subject, page, page_size: pageSize },
   }),
+  transfer: (schoolId, teacherId, body) => request('POST', `${school(schoolId)}/teachers/${teacherId}/transfer`, { body }),
   createTeacher: (schoolId, body) => request('POST', `${school(schoolId)}/teachers`, { body }),
   removeMember: (schoolId, id) => request('DELETE', `${school(schoolId)}/members/${id}`),
   addMember: (schoolId, body) => request('POST', `${school(schoolId)}/members`, { body }),

@@ -91,12 +91,19 @@ def require_own_teacher(db: Session, user_id: int, school_id: str) -> TeacherMod
     roles = user_role_codes(db, user_id)
     if RoleCode.TEACHER not in roles and RoleCode.SYSTEM_ADMIN not in roles:
         raise HTTPException(status_code=403, detail="Действие доступно только преподавателю")
-    teacher = find_user_teacher_in_school(db, user_id, school_id)
+    teacher = db.query(TeacherModel).filter_by(
+        user_id=user_id, school_id=school_id
+    ).with_for_update().first()
     if teacher is None:
         raise HTTPException(status_code=403, detail="Учётная запись не связана с педагогом")
     if not teacher.is_active:
         raise HTTPException(status_code=403, detail="Профиль преподавателя деактивирован")
     return teacher
+
+
+def require_current_period(teacher: TeacherModel, day) -> None:
+    if teacher.started_on and day < teacher.started_on:
+        raise HTTPException(status_code=403, detail="Дата предшествует текущему периоду работы в школе")
 
 
 def get_teacher_id_filter(db: Session, user_id: int, school_id: str) -> str | None:

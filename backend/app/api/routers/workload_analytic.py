@@ -45,6 +45,26 @@ def expected_surveys(start: date, end: date) -> dict[str, int]:
     }
 
 
+def expected_for_periods(teacher, start, end):
+    periods = [(date.fromisoformat(p["start"]), date.fromisoformat(p["end"]))
+               for p in teacher.previous_periods]
+    periods.append((teacher.started_on or teacher.created_at.date(), teacher.ended_on or end))
+    result = {"daily": 0, "weekly": 0, "monthly": 0}
+    last = None
+    for first, final in periods:
+        a, b = max(first, start), min(final, end)
+        if a > b:
+            continue
+        counts = expected_surveys(a, b)
+        if last:
+            counts["weekly"] -= int(last.isocalendar()[:2] == a.isocalendar()[:2])
+            counts["monthly"] -= int((last.year, last.month) == (a.year, a.month))
+        for key in result:
+            result[key] += counts[key]
+        last = b
+    return result
+
+
 @router.get("/schools/{school_id}/survey-analytics/completion")
 def completion(
     school_id: str,
@@ -60,15 +80,15 @@ def completion(
     if date_from > date_to:
         raise HTTPException(status_code=422, detail="date_from позже date_to")
     teacher_id = get_teacher_id_filter(db, user.id, school_id) or teacher_id
-    teacher_query = db.query(TeacherModel).filter_by(
-        school_id=school_id, is_active=True
+    teacher_query = db.query(TeacherModel).filter_by(school_id=school_id).filter(
+        TeacherModel.is_active.is_(True) | TeacherModel.ended_on.isnot(None)
     )
     if teacher_id:
         teacher_query = teacher_query.filter_by(id=teacher_id)
     teachers = teacher_query.all()
     items = []
     for teacher in teachers:
-        calculation_date_from = max(date_from, teacher.created_at.date())
+        calculation_date_from = date_from if teacher.started_on else max(date_from, teacher.created_at.date())
         counts = {cadence: 0 for cadence in SurveyCadence}
         rows = (
             db.query(SurveyResponseModel)
@@ -91,7 +111,7 @@ def completion(
                 "teacher_key": pseudo(teacher.id),
                 "completed": completed,
                 "by_cadence": counts,
-                "expected": expected_surveys(calculation_date_from, date_to),
+                "expected": expected_for_periods(teacher, date_from, date_to),
             }
         )
     return {"date_from": date_from, "date_to": date_to, "items": items}

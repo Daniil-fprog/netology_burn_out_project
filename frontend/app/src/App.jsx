@@ -23,7 +23,10 @@ const ResponseDetails = lazy(() => import('./pages/ResponseDetails'));
 const AnalyticsPage = pages.analytics;
 
 function Guard({ section, narrow, children }) {
-  const { role } = useSession();
+  const { role, school } = useSession();
+  if (role === 'teacher' && school?.archived && ['my-workload', 'my-surveys'].includes(section)) {
+    return <Navigate to="/history" replace />;
+  }
   const s = sections.find((x) => x.key === section);
   if (!s.roles.includes(role)) return <Forbidden />;
   return <Suspense fallback={<PageSkeleton narrow={narrow ?? s.narrow} />}>{children}</Suspense>;

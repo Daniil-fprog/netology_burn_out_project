@@ -37,11 +37,11 @@ def get_me(
     """Возвращает профиль активного пользователя, определённого по JWT."""
 
     roles = user_role_codes(db, current_user.id)
-    schools = db.query(SchoolModel, TeacherModel.id).outerjoin(
+    schools = db.query(SchoolModel, TeacherModel).outerjoin(
         TeacherModel,
         (TeacherModel.school_id == SchoolModel.id)
         & (TeacherModel.user_id == current_user.id)
-        & TeacherModel.is_active.is_(True),
+        & (TeacherModel.is_active.is_(True) | TeacherModel.ended_on.isnot(None)),
     )
     if RoleCode.SYSTEM_ADMIN not in roles:
         schools = schools.join(
@@ -56,9 +56,11 @@ def get_me(
                 "id": school.id,
                 "name": school.name,
                 "external_code": school.external_code,
-                "teacher_id": teacher_id,
+                "teacher_id": teacher.id if teacher else None,
+                "archived": bool(teacher and not teacher.is_active),
+                "started_on": teacher.started_on if teacher else None,
             }
-            for school, teacher_id in schools.order_by(SchoolModel.name, SchoolModel.id)
+            for school, teacher in schools.order_by(SchoolModel.name, SchoolModel.id)
         ],
     }
 

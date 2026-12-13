@@ -19,6 +19,7 @@ from app.core.security import get_current_user
 from app.core.access import (
     SURVEY_ROLES,
     require_own_teacher,
+    require_current_period,
     require_school_access,
     require_teacher_access,
     find_user_teacher_in_school,
@@ -165,6 +166,7 @@ def create_response(
     teacher_id = teacher.id
     template = get_template(db, data.survey_code, data.survey_version)
     assessment_date = current_local_date()
+    require_current_period(teacher, assessment_date)
     period_start, period_end = calculate_survey_period(
         template.cadence,
         assessment_date,
@@ -248,6 +250,7 @@ def approve_response(
         item = get_response(db, school_id, response_id)
         if item.teacher_id != own_teacher.id:
             raise HTTPException(status_code=404, detail="Ответ не найден")
+        require_current_period(own_teacher, item.assessment_date)
         if item.status != SurveyResponseStatus.DRAFT:
             raise HTTPException(
                 status_code=409,
@@ -295,6 +298,7 @@ def correct_response(
     item = get_response(db, school_id, response_id)
     if item.teacher_id != own_teacher.id:
         raise HTTPException(status_code=404, detail="Ответ не найден")
+    require_current_period(own_teacher, item.assessment_date)
     if item.status != SurveyResponseStatus.DRAFT:
         raise HTTPException(
             status_code=409,

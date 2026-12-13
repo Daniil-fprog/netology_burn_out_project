@@ -681,7 +681,7 @@ def test_me_limits_schools_and_returns_roles(client, db_session, test_user, auth
     me = client.get("/api/v1/users/me", headers=auth_headers).json()
     assert me["roles"] == ["teacher"]
     assert me["schools"] == [{
-        "id": school.id, "name": school.name, "external_code": None, "teacher_id": teacher.id
+        "id": school.id, "name": school.name, "external_code": None, "teacher_id": teacher.id, "archived": False, "started_on": None
     }]
     assert "password_hash" not in me
 

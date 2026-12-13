@@ -1,7 +1,8 @@
+import dayjs from 'dayjs';
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  App, AutoComplete, Button, Card, Drawer, Empty, Grid, Form, Input, Modal, Select, Skeleton, Tag,
+  Alert, App, AutoComplete, DatePicker, Button, Card, Drawer, Empty, Grid, Form, Input, Modal, Select, Skeleton, Tag,
 } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import { useSession } from '../session/SessionContext';
@@ -11,7 +12,58 @@ import {
 import { PageHead } from '../components/common';
 import ServerTable from '../components/ServerTable';
 
+function TransferTeacher({ teacher }) {
+  const { school, schools, setSchoolId } = useSession();
+  const { message } = App.useApp();
+  const { transfer } = useSchoolAdmin();
+  const [open, setOpen] = useState(false);
+  const [form] = Form.useForm();
+  const options = schools.filter((s) => s.id !== school.id).map((s) => ({ value: s.id, label: s.name }));
+  const submit = async ({ transfer_date, ...values }) => {
+    try {
+      const result = await transfer.mutateAsync({
+        schoolId: school.id, teacherId: teacher.id,
+        body: { ...values, external_id: values.external_id.trim(), subject: values.subject.trim(), transfer_date: transfer_date.format('YYYY-MM-DD') },
+      });
+      setOpen(false);
+      setSchoolId(result.school_id);
+      message.success('Педагог переведён. История сохранена в прежней школе.');
+    } catch (e) {
+      message.error(e.message);
+    }
+  };
+  return (
+    <>
+      <Button type="primary" title="Перевести в другую школу" disabled={!options.length} onClick={() => setOpen(true)}>
+        Перевести
+      </Button>
+      <Modal open={open} title={`Перевод · ${teacher.full_name || teacher.external_id}`}
+        onCancel={() => !transfer.isPending && setOpen(false)} onOk={() => form.submit()}
+        confirmLoading={transfer.isPending} okText="Перевести" cancelText="Отмена" destroyOnHidden>
+        <p>Текущая школа — {school.name}</p>
+        <Form form={form} layout="vertical" preserve={false} onFinish={submit} disabled={transfer.isPending}
+          initialValues={{ subject: teacher.subject, transfer_date: dayjs() }}>
+          <Form.Item name="school_id" label="Новая школа" rules={[{ required: true, message: 'Выберите школу' }]}>
+            <Select showSearch optionFilterProp="label" options={options} placeholder="Выберите школу" />
+          </Form.Item>
+          <Form.Item name="external_id" label="Код в новой школе" rules={[{ required: true, whitespace: true, message: 'Укажите код' }]}>
+            <Input maxLength={80} />
+          </Form.Item>
+          <Form.Item name="subject" label="Предмет" rules={[{ required: true, whitespace: true, message: 'Укажите предмет' }]}>
+            <Input maxLength={150} />
+          </Form.Item>
+          <Form.Item name="transfer_date" label="Дата перевода" rules={[{ required: true, message: 'Выберите дату' }]}>
+            <DatePicker format="DD.MM.YYYY" disabledDate={(d) => d.isAfter(dayjs(), 'day')} allowClear={false} />
+          </Form.Item>
+          <Alert type="info" showIcon message="Перевод вступит в силу сразу. В прежней школе останется история для чтения. В новой школе педагог получит доступ к своему профилю. При возвращении восстановится прежний профиль." />
+        </Form>
+      </Modal>
+    </>
+  );
+}
+
 function TeacherCard({ teacher, canAnalytics, userName }) {
+  const { role } = useSession();
   const navigate = useNavigate();
   return (
     <Card className="side-card" aria-label="Карточка педагога">
@@ -20,9 +72,16 @@ function TeacherCard({ teacher, canAnalytics, userName }) {
       <div className="muted" style={{ fontSize: 14 }}>{teacher.subject}</div>
       <div className="side-card-note">
         Учётная запись: {teacher.user_id ? <b>{userName ?? 'связана'}</b> : 'не связана'}.
-        {!teacher.is_active && <> Профиль деактивирован.</>}
+        {teacher.ended_on && <div>Архив · последний день работы {dayjs(teacher.ended_on).format('DD.MM.YYYY')}</div>}
+        {teacher.is_active && teacher.started_on && <div>Работает с {dayjs(teacher.started_on).format('DD.MM.YYYY')}</div>}
+        {!teacher.is_active && !teacher.ended_on && <> Профиль деактивирован.</>}
       </div>
-      {canAnalytics && <Button onClick={() => navigate(`/analytics/teachers/${teacher.id}`)}>Аналитика</Button>}
+      {canAnalytics && (
+        <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+          {role === 'system_admin' && teacher.is_active && teacher.user_id != null && <TransferTeacher teacher={teacher} />}
+          <Button onClick={() => navigate(`/analytics/teachers/${teacher.id}`)}>Аналитика</Button>
+        </div>
+      )}
     </Card>
   );
 }
@@ -70,7 +129,7 @@ export function AddTeacherModal({ open, schoolId, subjects, users, initialUserId
             filterOption={(input, o) => o.value.toLowerCase().includes(input.toLowerCase())}
           />
         </Form.Item>
-        <Form.Item name="user_id" label="Учётная запись" extra="Связь нельзя поменять позже — проверьте, что выбран нужный человек.">
+        <Form.Item name="user_id" label="Учётная запись" extra="Учётную запись нельзя заменить. Для смены школы используйте перевод в карточке педагога.">
           <Select
             allowClear
             showSearch
@@ -121,22 +180,32 @@ function AddSchoolModal({ open, onClose }) {
 }
 
 export default function Schools() {
+  const { school } = useSession();
+  const [params] = useSearchParams();
+  const teacherId = params.get('teacher');
+  return <SchoolDirectory key={`${school?.id}:${teacherId}`} initialTeacherId={teacherId} />;
+}
+
+function SchoolDirectory({ initialTeacherId }) {
   const { school, setSchoolId, role } = useSession();
   const isAdmin = role === 'system_admin';
   const schoolsQ = useSchools();
   const users = useUsers({ enabled: isAdmin });
   const [subject, setSubject] = useState();
-  const [pg, setPg] = useState({ page: 1, pageSize: 20 });
-  const [selected, setSelected] = useState(null);
+  const all = useAllTeachers(school?.id);
+  const initialIndex = all.data?.items.findIndex((t) => t.id === initialTeacherId) ?? -1;
+  const [pagination, setPg] = useState(null);
+  const pg = pagination ?? { page: Math.floor(Math.max(0, initialIndex) / 20) + 1, pageSize: 20 };
+  const [selection, setSelected] = useState();
+  const selected = selection === undefined ? all.data?.items[initialIndex] : selection;
   const [adding, setAdding] = useState(null);
 
   const teachers = useTeachers(school?.id, { subject, ...pg });
-  const all = useAllTeachers(school?.id);
   const subjects = useMemo(() => [...new Set((all.data?.items ?? []).map((t) => t.subject))].sort(), [all.data]);
   const userById = useMemo(() => Object.fromEntries((users.data ?? []).map((u) => [u.id, u])), [users.data]);
   const canAnalytics = ['head', 'group_head', 'system_admin'].includes(role);
   const wide = Grid.useBreakpoint().xl;
-  const pickSchool = (id) => { setSchoolId(id); setSelected(null); setSubject(undefined); setPg((p) => ({ ...p, page: 1 })); };
+  const pickSchool = (id) => { setSchoolId(id); setSelected(null); setSubject(undefined); setPg({ ...pg, page: 1 }); };
   const linkedUserIds = new Set((all.data?.items ?? []).map((t) => t.user_id).filter(Boolean));
 
   const columns = [
@@ -148,7 +217,7 @@ export default function Schools() {
       dataIndex: 'user_id',
       render: (v) => (v ? <Tag bordered={false} className="tag-ok">{userById[v]?.login ?? 'связана'}</Tag> : <span className="muted">нет</span>),
     },
-    { title: 'Статус', dataIndex: 'is_active', render: (v) => (v ? 'работает' : <span className="muted">не работает</span>) },
+    { title: 'Статус', dataIndex: 'is_active', render: (v) => (v ? 'работает' : <span className="muted">Архив</span>) },
   ];
 
   return (
@@ -195,7 +264,7 @@ export default function Schools() {
                 value={subject}
                 style={{ minWidth: 220 }}
                 options={subjects.map((s) => ({ value: s, label: s }))}
-                onChange={(v) => { setSubject(v); setPg((p) => ({ ...p, page: 1 })); }}
+                onChange={(v) => { setSubject(v); setPg({ ...pg, page: 1 }); }}
               />
             </div>
             <ServerTable

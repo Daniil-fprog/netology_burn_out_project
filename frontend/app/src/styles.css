@@ -473,3 +473,6 @@ body { background: #F4F7F6; color: #1E2B28; -webkit-font-smoothing: antialiased;
 .tone--wait { background: #fff; color: #55625F; border: 1px dashed #A6D3CB; font-weight: 500; }
 .history-item-meta { font-size: 13px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .history-item-meta .tone-chip { font-size: 12px; padding: 1px 8px; }
+
+.page-head .teacher-profile-link { color: inherit; }
+.page-head .teacher-profile-link:hover, .page-head .teacher-profile-link:focus-visible { color: #1F7A6D; text-decoration: underline; text-underline-offset: 4px; }

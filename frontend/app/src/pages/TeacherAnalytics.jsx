@@ -196,7 +196,12 @@ export default function TeacherAnalytics() {
           <div className="muted" style={{ fontSize: 14, marginBottom: 4 }}>
             {isTeacher ? 'Моя аналитика' : <><Link to="/analytics/teachers">Аналитика</Link> / {school?.name}</>}
           </div>
-          <h1>{name}</h1>
+          <h1>
+            {!isTeacher && teacher ? (
+              <Link className="teacher-profile-link" to={`/schools?teacher=${encodeURIComponent(teacher.id)}`}
+                title="Открыть в разделе «Школы и педагоги»">{name}</Link>
+            ) : name}
+          </h1>
           <div className="sub">{teacher?.subject ?? ' '}</div>
         </div>
         <div className="filter-bar">

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -34,6 +34,8 @@ class SessionSchool(BaseModel):
     name: str
     external_code: str | None
     teacher_id: str | None
+    archived: bool = False
+    started_on: date | None = None
 
 
 class CurrentUserOut(UserOut):

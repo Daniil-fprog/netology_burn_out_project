@@ -16,6 +16,7 @@ from app.core.access import (
     get_teacher_in_school,
     require_school_access,
     require_own_teacher,
+    require_current_period,
     get_teacher_id_filter,
 )
 from app.core.enum import AuditAction, AuditEntityType, DailyLogStatus, RoleCode
@@ -131,6 +132,7 @@ def create_daily_log(
     require_school_access(db, user.id, school_id, {RoleCode.TEACHER})
     teacher = require_own_teacher(db, user.id, school_id)
 
+    require_current_period(teacher, data.work_date)
     if data.teacher_id != teacher.id:
         raise HTTPException(
             status_code=403, detail="Можно создавать нагрузку только для себя"
@@ -230,6 +232,7 @@ def patch_actual(
     if not log or log.teacher_id != own_teacher.id:
         raise HTTPException(status_code=404, detail="Запись не найдена")
 
+    require_current_period(own_teacher, log.work_date)
     if if_match and if_match.strip('"') != str(log.updated_at.timestamp()):
         raise HTTPException(status_code=409, detail="Запись изменилась")
 

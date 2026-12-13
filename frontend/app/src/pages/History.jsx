@@ -188,7 +188,7 @@ function ResponsesTab({ schoolId, isTeacher, canExport, teacherName, teacherOpti
   );
 }
 
-function LogsTab({ schoolId, isTeacher, teacherName, teacherOptions }) {
+function LogsTab({ schoolId, archived, isTeacher, teacherName, teacherOptions }) {
   const navigate = useNavigate();
   const [range, setRange] = useState([dayjs().subtract(29, 'day'), dayjs()]);
   const [teacherId, setTeacherId] = useState();
@@ -252,7 +252,7 @@ function LogsTab({ schoolId, isTeacher, teacherName, teacherOptions }) {
         pageSize={pg.pageSize}
         onPageChange={(page, pageSize) => setPg({ page, pageSize })}
         size="middle"
-        onRow={isTeacher ? () => ({ onClick: () => navigate('/my/workload'), style: { cursor: 'pointer' } }) : undefined}
+        onRow={isTeacher && !archived ? () => ({ onClick: () => navigate('/my/workload'), style: { cursor: 'pointer' } }) : undefined}
         locale={{ emptyText: 'За этот период журналов нет' }}
       />
     </>
@@ -268,7 +268,7 @@ export default function History() {
   const teacherName = (id) => byId[id]?.full_name ?? byId[id]?.external_id ?? '…';
   const teacherOptions = (teachers.data?.items ?? []).map((t) => ({ value: t.id, label: `${t.full_name ?? t.external_id} · ${t.subject}` }));
   const props = {
-    schoolId: school?.id, isTeacher, canExport, teacherName, teacherOptions,
+    schoolId: school?.id, archived: school?.archived, isTeacher, canExport, teacherName, teacherOptions,
   };
 
   return (

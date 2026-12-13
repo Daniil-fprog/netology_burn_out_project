@@ -14,7 +14,8 @@ from app.db.database import get_db
 from app.models.audit import AuditEventModel
 from app.models.teacher import TeacherModel
 from app.models.user import UserModel
-from app.schemas.teacher import TeacherCreate
+from app.schemas.teacher import TeacherCreate, TeacherTransfer
+from app.services.teacher_transfer import transfer_teacher
 from app.utils.pagination import paginate
 
 
@@ -87,6 +88,21 @@ def create_teacher(
     }
 
 
+@router.post("/schools/{school_id}/teachers/{teacher_id}/transfer")
+def transfer(
+    school_id: str,
+    teacher_id: str,
+    data: TeacherTransfer,
+    db: Session = Depends(get_db),
+    user: UserModel = Depends(get_current_user),
+):
+    """Переводит педагога, оставляя нагрузку и анкеты в исходной школе."""
+
+    require_school_access(db, user.id, school_id, {RoleCode.SYSTEM_ADMIN})
+    require_school_access(db, user.id, data.school_id, {RoleCode.SYSTEM_ADMIN})
+    return transfer_teacher(db, school_id, teacher_id, data, user.id)
+
+
 @router.get("/schools/{school_id}/teachers")
 def list_teachers(
     school_id: str,
@@ -117,6 +133,8 @@ def list_teachers(
     def serialize(teacher: TeacherModel) -> dict:
         return {
             "id": teacher.id,
+            "started_on": teacher.started_on or teacher.created_at.date(),
+            "ended_on": teacher.ended_on,
             "user_id": teacher.user_id,
             "external_id": teacher.external_id,
             "full_name": teacher.full_name,

@@ -134,7 +134,7 @@ export default function ResponseDetails() {
         </div>
       ))}
 
-      {isOwn && r.status === 'draft' && (
+      {isOwn && !school?.archived && (!school?.started_on || r.assessment_date >= school.started_on) && r.status === 'draft' && (
         <Alert
           type="info"
           showIcon

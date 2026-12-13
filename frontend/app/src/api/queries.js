@@ -47,6 +47,10 @@ export function useSchoolAdmin() {
         qc.invalidateQueries({ queryKey: ['session'] });
       },
     }),
+    transfer: useMutation({
+      mutationFn: ({ schoolId, teacherId, body }) => schoolsApi.transfer(schoolId, teacherId, body),
+      onSuccess: () => qc.invalidateQueries(),
+    }),
     createTeacher: useMutation({
       mutationFn: ({ schoolId, body }) => schoolsApi.createTeacher(schoolId, body),
       onSuccess: (_, { schoolId }) => qc.invalidateQueries({ queryKey: ['schools', schoolId, 'teachers'] }),

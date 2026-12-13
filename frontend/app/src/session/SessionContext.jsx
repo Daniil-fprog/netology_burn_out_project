@@ -20,7 +20,9 @@ function sessionAccess({ roles, schools }) {
   if (roles.includes('system_admin')) return { role: 'system_admin', schools };
   const manager = ['group_head', 'head', 'director'].find((role) => roles.includes(role));
   if (manager && schools.length) return { role: manager, schools };
-  const linked = schools.filter((school) => school.teacher_id);
+  const linked = schools.filter((school) => school.teacher_id)
+    .map((s) => s.archived ? { ...s, name: `${s.name} · Архив` } : s)
+    .sort((a, b) => Number(a.archived) - Number(b.archived));
   if (roles.includes('teacher') && linked.length) return { role: 'teacher', schools: linked };
   return { role: null, schools: [] };
 }
@@ -43,7 +45,8 @@ export function SessionProvider({ children }) {
   const sessionQuery = useQuery({
     queryKey: ['session', token],
     enabled: Boolean(token),
-    staleTime: Infinity,
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
     queryFn: async ({ signal }) => {
       const me = await authApi.me({ signal });
       return { me, ...sessionAccess(me) };

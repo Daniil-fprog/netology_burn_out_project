@@ -75,6 +75,7 @@ function teacherInSchool(schoolId, teacherId) {
 }
 
 const teacherOut = (t) => ({
+  started_on: t.started_on ?? t.created_at.slice(0, 10), ended_on: t.ended_on ?? null,
   id: t.id, user_id: t.user_id, external_id: t.external_id, full_name: t.full_name, subject: t.subject, is_active: t.is_active,
 });
 const wtById = (id) => db.workTypes.find((w) => w.id === id);
@@ -145,11 +146,16 @@ const definition = (s) => {
   return clone(rest);
 };
 
-function expectedSurveys(from, to) {
+function expectedSurveys(from, to, teacher) {
+  const periods = [...(teacher.previous_periods ?? []), {
+    start: teacher.started_on ?? teacher.created_at.slice(0, 10), end: teacher.ended_on ?? to.format('YYYY-MM-DD'),
+  }];
   let days = 0;
   const weeks = new Set();
   const months = new Set();
   for (let d = from; !d.isAfter(to, 'day'); d = d.add(1, 'day')) {
+    const date = d.format('YYYY-MM-DD');
+    if (!periods.some((p) => p.start <= date && date <= p.end)) continue;
     if (d.isoWeekday() <= 5) days += 1;
     weeks.add(d.startOf('isoWeek').format('YYYY-MM-DD'));
     months.add(d.format('YYYY-MM'));
@@ -200,6 +206,7 @@ function ownResponse(user, schoolId, id) {
   const own = requireOwnTeacher(user, schoolId);
   const r = db.responses.find((x) => x.id === id && x.school_id === schoolId);
   if (!r || r.teacher_id !== own.id) throw new ApiError(404, 'Ответ не найден');
+  if (r.assessment_date < own.started_on) throw new ApiError(403, 'Архивная анкета доступна только для чтения');
   return r;
 }
 
@@ -249,7 +256,8 @@ const routes = [
         .sort((a, b) => a.name.localeCompare(b.name))
         .map(({ id, name, external_code }) => {
           const teacher = findOwnTeacher(user, id);
-          return { id, name, external_code, teacher_id: teacher?.is_active ? teacher.id : null };
+          return { id, name, external_code, teacher_id: teacher?.is_active || teacher?.ended_on ? teacher.id : null,
+            archived: Boolean(teacher?.ended_on), started_on: teacher?.started_on ?? null };
         });
       return clone({ ...out, schools, roles: rolesOf(user) });
     },
@@ -340,6 +348,40 @@ const routes = [
         .sort((a, b) => a.external_id.localeCompare(b.external_id))
         .map(teacherOut);
       return page(items, query);
+    },
+  },
+  {
+    method: 'POST', path: '/api/v1/schools/:schoolId/teachers/:teacherId/transfer',
+    handle: ({ user, params, body }) => {
+      requireAdmin(user);
+      const { school_id: dest, transfer_date: day, external_id, subject } = body;
+      requireSchool(user, dest);
+      const source = teacherInSchool(params.schoolId, params.teacherId);
+      const uid = source.user_id;
+      if (!source.is_active || !uid || !db.roles[uid]?.includes('teacher')) throw new ApiError(409, 'Нужен активный профиль с ролью преподавателя');
+      if (!external_id?.trim() || !subject?.trim() || !day || day > db.TODAY || dest === params.schoolId) throw new ApiError(422, 'Проверьте школу, код, предмет и дату');
+      if (!db.access[uid]?.includes(params.schoolId)) throw new ApiError(409, 'Сначала восстановите доступ к исходной школе');
+      if (!db.access[uid].includes(dest) && !db.roles[uid].includes('system_admin') && db.roles[uid].some((r) => MANAGER_ROLES.includes(r))) {
+        throw new ApiError(409, 'Сначала отдельно выдайте руководителю доступ к новой школе');
+      }
+      const target = db.teachers.find((t) => t.user_id === uid && t.school_id === dest);
+      if (db.teachers.some((t) => t !== target && t.school_id === dest && t.external_id === external_id)) throw new ApiError(409, 'Этот код уже занят в новой школе');
+      const dates = [
+        ...db.dailyLogs.filter((l) => l.teacher_id === source.id).map((l) => l.work_date),
+        ...db.responses.filter((x) => x.teacher_id === source.id).map((x) => x.assessment_date),
+      ];
+      const start = source.started_on ?? [source.created_at.slice(0, 10), ...dates].sort()[0];
+      if (day < start || day <= source.started_on || (target && (!target.ended_on || day <= target.ended_on))) throw new ApiError(409, 'Проверьте дату перевода');
+      if (dates.some((d) => d > day)) throw new ApiError(409, 'В прежней школе есть записи позже даты перевода');
+      source.is_active = false;
+      source.started_on = start;
+      source.ended_on = dates.includes(day) || start === day ? day : dayjs(day).subtract(1, 'day').format('YYYY-MM-DD');
+      const next = target ?? { id: db.nextId('T'), school_id: dest, user_id: uid, created_at: now(), _load: 1 };
+      if (target) next.previous_periods = [...(target.previous_periods ?? []), { start: target.started_on, end: target.ended_on }];
+      Object.assign(next, { external_id, subject, full_name: source.full_name, is_active: true, started_on: day, ended_on: null });
+      if (!target) db.teachers.push(next);
+      if (!db.access[uid].includes(dest)) db.access[uid].push(dest);
+      return { id: next.id, school_id: dest, started_on: day };
     },
   },
   {
@@ -454,6 +496,7 @@ const routes = [
     handle: ({ user, params, body }) => {
       requireSchool(user, params.schoolId, ['teacher']);
       const t = requireOwnTeacher(user, params.schoolId);
+      if (body.work_date < t.started_on) throw new ApiError(403, 'Дата предшествует переводу');
       if (body.teacher_id !== t.id) throw new ApiError(403, 'Можно создавать нагрузку только для себя');
       if (!DAY_TYPES.includes(body.day_type)) throw new ApiError(422, 'Неизвестный вид дня');
       if (db.dailyLogs.some((l) => l.teacher_id === t.id && l.work_date === body.work_date)) throw new ApiError(409, 'Запись за эту дату уже существует');
@@ -475,6 +518,7 @@ const routes = [
       const t = requireOwnTeacher(user, params.schoolId);
       const log = db.dailyLogs.find((l) => l.id === params.recordId);
       if (!log || log.teacher_id !== t.id) throw new ApiError(404, 'Запись не найдена');
+      if (log.work_date < t.started_on) throw new ApiError(403, 'Дата предшествует переводу');
       if (body.entries) {
         validateEntries(body.entries);
         log.entries = toEntries(body.entries, user.id);
@@ -613,14 +657,14 @@ const routes = [
       checkRange(query);
       const teacherId = teacherIdFilter(user, params.schoolId) ?? query.teacher_id;
       const items = db.teachers
-        .filter((t) => t.school_id === params.schoolId && t.is_active && (!teacherId || t.id === teacherId))
+        .filter((t) => t.school_id === params.schoolId && (t.is_active || t.ended_on) && (!teacherId || t.id === teacherId))
         .map((t) => {
-          const from = query.date_from > t.created_at.slice(0, 10) ? query.date_from : t.created_at.slice(0, 10);
+          const from = t.started_on || query.date_from > t.created_at.slice(0, 10) ? query.date_from : t.created_at.slice(0, 10);
           const by = { daily: 0, weekly: 0, monthly: 0 };
           for (const r of db.responses) {
             if (r.teacher_id === t.id && r.status === 'approved' && r.assessment_date >= from && r.assessment_date <= query.date_to) by[r.cadence] += 1;
           }
-          return { teacher_id: t.id, teacher_key: `key-${t.id.toLowerCase()}`, completed: by.daily + by.weekly + by.monthly, by_cadence: by, expected: expectedSurveys(dayjs(from), dayjs(query.date_to)) };
+          return { teacher_id: t.id, teacher_key: `key-${t.id.toLowerCase()}`, completed: by.daily + by.weekly + by.monthly, by_cadence: by, expected: expectedSurveys(dayjs(from), dayjs(query.date_to), t) };
         });
       return { date_from: query.date_from, date_to: query.date_to, items };
     },
