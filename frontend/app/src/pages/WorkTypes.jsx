@@ -135,8 +135,8 @@ export default function WorkTypes() {
         <div style={{ display: 'flex', gap: 4, justifyContent: 'flex-end' }}>
           <Button size="small" onClick={() => setEditing(w)}>Изменить</Button>
           {w.is_active
-            ? <Button size="small" type="text" onClick={() => onArchive(w)}>В архив</Button>
-            : <Button size="small" type="text" onClick={() => restore.mutateAsync(w.id).catch((e) => message.error(e.message))}>Вернуть</Button>}
+            ? <Button size="small" color="red" variant="solid" onClick={() => onArchive(w)}>В архив</Button>
+            : <Button size="small" color="green" variant="solid" onClick={() => restore.mutateAsync(w.id).catch((e) => message.error(e.message))}>Вернуть</Button>}
         </div>
       ),
     }] : []),
@@ -151,11 +151,13 @@ export default function WorkTypes() {
       />
 
       <div className={`info-banner${sumOk ? '' : ' info-banner--warn'}`}>
-        <strong>Вес сложности — доля категории в общей сложности работы.</strong>
-        <span>
+        <p>
+          <strong>Вес сложности — доля категории в общей сложности работы.</strong>
+        </p>
+        <p>
           Сумма весов активных категорий: <b className="num">{fmtW(weightSum)}</b>
-          {sumOk ? ' — сходится.' : ' — должна быть 1,00, поправьте веса.'} Значения — гипотеза, уточним по реальным данным.
-        </span>
+          {sumOk ? ' — сходится.' : ' — должна быть 1,00, поправьте веса.'}
+        </p>
       </div>
 
       <Card>

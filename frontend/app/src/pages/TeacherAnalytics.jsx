@@ -7,7 +7,7 @@ import {
 import { LockOutlined } from '@ant-design/icons';
 import { useSession } from '../session/SessionContext';
 import {
-  useAllTeachers, useCompletion, useDailyRange, useSurvey, useWorkloadAndWellbeing, useWorkTypes,
+  useAllTeachers, useCompletion, useSurvey, useWorkloadAndWellbeing, useWorkTypes,
 } from '../api/queries';
 import { Kpi, fmtH } from '../components/common';
 import { KpiSkeleton, TableSkeleton } from '../components/Skeletons';
@@ -109,7 +109,6 @@ export default function TeacherAnalytics() {
   const teachersQ = useAllTeachers(school?.id, { enabled: !isTeacher });
   const teacherId = isTeacher ? ownId : paramId;
   const params = { dateFrom: fmtDate(range[0]), dateTo: fmtDate(range[1]) };
-  const daily = useDailyRange(school?.id, { ...params, teacherId, pageSize: 200 }, { enabled: Boolean(teacherId) });
   const ww = useWorkloadAndWellbeing(school?.id, teacherId, params);
   const completion = useCompletion(school?.id, { ...params, teacherId }, { enabled: Boolean(teacherId) });
   const workTypesQ = useWorkTypes({ includeArchived: true });
@@ -117,35 +116,35 @@ export default function TeacherAnalytics() {
   const teacher = (teachersQ.data?.items ?? []).find((t) => t.id === teacherId);
 
   const view = useMemo(() => {
-    if (!daily.data || !ww.data || !workTypesQ.data || !completion.data) return null;
-    const logs = Object.fromEntries(daily.data.items.map((r) => [r.work_date, r]));
+    if (!ww.data || !workTypesQ.data || !completion.data) return null;
+    const logs = Object.fromEntries(ww.data.map(({ date, workload }) => [date, workload]));
+    const withLog = Object.values(logs).filter(Boolean);
     const surveys = ww.data.flatMap((d) => d.surveys);
     const dailyScores = Object.fromEntries(surveys.filter((s) => s.cadence === 'daily').map((s) => [s.assessment_date, s.answers]));
     const days = [];
     for (let d = range[0]; !d.isAfter(range[1], 'day'); d = d.add(1, 'day')) {
       const date = fmtDate(d);
-      const a = logs[date]?.actual;
+      const a = logs[date];
       days.push({
         date,
         weekend: d.isoWeekday() > 5,
-        total: a ? a.total_hours : null,
+        total: a ? a.actual_total_hours : null,
         school: a?.at_school_hours ?? 0,
-        rest: a ? a.total_hours - a.at_school_hours : 0,
+        rest: a ? a.at_home_hours + a.other_hours : 0,
         scores: dailyScores[date],
       });
     }
-    const withLog = daily.data.items;
-    const total = sum(withLog, (r) => r.actual.total_hours);
-    const home = sum(withLog, (r) => r.actual.at_home_hours);
-    const atSchool = sum(withLog, (r) => r.actual.at_school_hours);
-    const schoolDays = withLog.filter((r) => r.day_type === 'Учебный день' && r.actual.total_hours > 0);
+    const total = sum(withLog, (r) => r.actual_total_hours);
+    const home = sum(withLog, (r) => r.at_home_hours);
+    const atSchool = sum(withLog, (r) => r.at_school_hours);
+    const schoolDays = withLog.filter((r) => r.day_type === 'Учебный день' && r.actual_total_hours > 0);
     const weekendDays = days.filter((d) => d.weekend);
     const workedWeekends = weekendDays.filter((d) => (d.total ?? 0) > 0).length;
 
     const wt = Object.fromEntries(workTypesQ.data.map((w) => [w.id, w]));
     const byType = {};
     for (const r of withLog) {
-      for (const e of r.actual.entries) {
+      for (const e of r.entries) {
         const t = (byType[e.work_type_id] ??= { name: wt[e.work_type_id]?.name ?? 'Вид работы', total: 0, home: 0 });
         t.total += e.duration_hours;
         if (e.location === 'home') t.home += e.duration_hours;
@@ -163,13 +162,13 @@ export default function TeacherAnalytics() {
       total,
       home,
       atSchool,
-      other: Math.max(0, total - home - atSchool),
-      avgSchoolDay: schoolDays.length ? sum(schoolDays, (r) => r.actual.total_hours) / schoolDays.length : null,
-      weekendHours: daily.data.summary.weekend_hours,
+      other: sum(withLog, (r) => r.other_hours),
+      avgSchoolDay: schoolDays.length ? sum(schoolDays, (r) => r.actual_total_hours) / schoolDays.length : null,
+      weekendHours: sum(weekendDays, (d) => d.total),
       workedWeekends,
       weekendDays: weekendDays.length,
-      observed: daily.data.summary.observed_days,
-      completed: daily.data.summary.completed_days,
+      observed: withLog.length,
+      completed: withLog.filter((r) => r.status === 'completed').length,
       weekdays: exp.daily,
       coverage: expTotal ? Math.round((gotTotal / expTotal) * 100) : null,
       exp,
@@ -178,7 +177,7 @@ export default function TeacherAnalytics() {
       typeMax: Math.max(1, ...types.map((t) => t.total)),
       longer: surveys.filter((s) => s.cadence !== 'daily').sort((a, b) => a.period_start.localeCompare(b.period_start)),
     };
-  }, [daily.data, ww.data, workTypesQ.data, completion.data, range]);
+  }, [ww.data, workTypesQ.data, completion.data, range]);
 
   if (!isTeacher && !paramId) {
     const first = teachersQ.data?.items?.[0];
@@ -237,7 +236,7 @@ export default function TeacherAnalytics() {
           <Card><TableSkeleton rows={8} /></Card>
         </>
       ) : (
-        <div style={{ opacity: daily.isPlaceholderData || ww.isPlaceholderData ? 0.6 : 1, transition: 'opacity .2s' }}>
+        <div style={{ opacity: ww.isPlaceholderData ? 0.6 : 1, transition: 'opacity .2s' }}>
           <div className="kpi-grid">
             <Kpi label="Фактические часы" value={fmtH(view.total)} unit="ч" tone="fact" hint={view.avgSchoolDay == null ? 'учебных дней нет' : `в среднем ${fmtH(view.avgSchoolDay)} ч за учебный день`} />
             <Kpi label="Дома" value={fmtH(view.home)} unit={view.total ? `ч · ${Math.round((view.home / view.total) * 100)}%` : 'ч'} hint={`в школе ${fmtH(view.atSchool)} ч, другое ${fmtH(view.other)} ч`} />

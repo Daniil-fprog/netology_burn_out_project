@@ -465,6 +465,7 @@ def test_survey_response_approve_and_admin_deactivate(
         headers=admin_headers,
         params={"date_from": "2026-11-18", "date_to": "2026-11-18"},
     )
+    assert combined.json()[0]["workload"] is None
     assert_private(combined.json()[0]["surveys"][0])
     own = client.get(detail, headers=auth_headers).json()
     assert own["text_analyses"]
@@ -625,6 +626,30 @@ def test_daily_workload_returns_one_date_or_period_report(
         "actual_hours": 6.0, "weekend_hours": 3.0, "observed_days": 2, "completed_days": 2
     }
 
+    combined = client.get(
+        f"/api/v1/schools/{school.id}/teachers/{teacher.id}/workload-and-wellbeing",
+        headers=auth_headers,
+        params={"date_from": "2026-11-21", "date_to": "2026-11-23"},
+    )
+    assert combined.status_code == 200
+    first, last = combined.json()
+    assert first["date"] == "2026-11-21"
+    assert first["surveys"] == []
+    assert first["workload"] == {
+        "day_type": "Учебный день",
+        "status": "completed",
+        "source": "workload_daily_logs",
+        "actual_total_hours": 3.0,
+        "at_school_hours": 3.0,
+        "at_home_hours": 0.0,
+        "other_hours": 0.0,
+        "entries": [
+            {"work_type_id": work_type.id, "duration_hours": 3.0, "location": "school"}
+        ],
+    }
+    assert last["workload"]["at_home_hours"] == second.json()["actual"]["at_home_hours"] == 1
+    assert last["workload"]["at_school_hours"] == second.json()["actual"]["at_school_hours"] == 2
+
     reversed_period = client.get(
         f"/api/v1/schools/{school.id}/workload/daily",
         headers=auth_headers,
@@ -670,3 +695,18 @@ def test_expected_surveys_at_month_and_week_boundaries():
     assert expected_surveys(date(2026, 12, 31), date(2027, 1, 4)) == {
         "daily": 3, "weekly": 2, "monthly": 2
     }
+
+
+def test_calculate_workload_by_location():
+    from app.services.workload_service import calculate_workload
+
+    entries = [
+        SimpleNamespace(location="other", duration_hours=Decimal("0.15")),
+        SimpleNamespace(location="other", duration_hours=Decimal("1.20")),
+        SimpleNamespace(location="school", duration_hours=Decimal("2.50")),
+        SimpleNamespace(location="home", duration_hours=Decimal("0.70")),
+    ]
+    hours = calculate_workload(entries)
+    assert hours.other == Decimal("1.35")
+    assert hours.total == hours.other + hours.at_home + hours.at_school == Decimal("4.55")
+    assert calculate_workload([]).total == 0

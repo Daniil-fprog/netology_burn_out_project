@@ -581,14 +581,26 @@ const routes = [
       requireSchool(user, params.schoolId, SURVEY_ROLES);
       checkRange(query);
       requireTeacherAccess(user, params.schoolId, params.teacherId);
-      teacherInSchool(params.schoolId, params.teacherId);
+      const teacher = teacherInSchool(params.schoolId, params.teacherId);
       const own = findOwnTeacher(user, params.schoolId)?.id === params.teacherId;
       const inRange = (d) => d >= query.date_from && d <= query.date_to;
       const byDate = {};
       const slot = (d) => (byDate[d] ??= { date: d, workload: null, surveys: [] });
       for (const l of db.dailyLogs) {
         if (l.teacher_id === params.teacherId && inRange(l.work_date)) {
-          slot(l.work_date).workload = { actual_total_hours: l.entries.reduce((s, e) => s + e.duration_hours, 0), status: l.status, source: 'workload_daily_logs' };
+          const { actual } = dailyDict(teacher, l, false);
+          slot(l.work_date).workload = {
+            actual_total_hours: actual.total_hours,
+            status: l.status,
+            source: 'workload_daily_logs',
+            day_type: l.day_type,
+            at_school_hours: actual.at_school_hours,
+            at_home_hours: actual.at_home_hours,
+            other_hours: l.entries.reduce((s, e) => s + (e.location === 'other' ? e.duration_hours : 0), 0),
+            entries: l.entries.map(({ work_type_id, duration_hours, location }) => ({
+              work_type_id, duration_hours, location,
+            })),
+          };
         }
       }
       for (const r of db.responses) {

@@ -3,7 +3,7 @@
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.access import (
     SURVEY_ROLES,
@@ -24,7 +24,7 @@ from app.models import (
 )
 from app.services.survey_service import response_dict
 from app.services.workload_analytic_service import pseudo
-from app.services.workload_service import total
+from app.services.workload_service import calculate_workload
 
 
 router = APIRouter(tags=["Workload analytics"])
@@ -115,6 +115,7 @@ def workload_and_wellbeing(
     get_teacher_in_school(db, school_id, teacher_id)
     actual_logs = (
         db.query(DailyWorkLogModel)
+        .options(selectinload(DailyWorkLogModel.entries))
         .filter(
             DailyWorkLogModel.teacher_id == teacher_id,
             DailyWorkLogModel.work_date.between(date_from, date_to),
@@ -132,11 +133,24 @@ def workload_and_wellbeing(
     )
     by_date = {}
     for log in actual_logs:
+        hours = calculate_workload(log.entries)
         by_date.setdefault(
             str(log.work_date),
             {"date": log.work_date, "workload": None, "surveys": []},
         )["workload"] = {
-            "actual_total_hours": float(total(list(log.entries))),
+            "actual_total_hours": float(hours.total),
+            "day_type": log.day_type,
+            "at_school_hours": float(hours.at_school),
+            "at_home_hours": float(hours.at_home),
+            "other_hours": float(hours.other),
+            "entries": [
+                {
+                    "work_type_id": entry.work_type_id,
+                    "duration_hours": float(entry.duration_hours),
+                    "location": entry.location,
+                }
+                for entry in log.entries
+            ],
             "status": log.status,
             "source": "workload_daily_logs",
         }
