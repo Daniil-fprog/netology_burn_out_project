@@ -7,7 +7,7 @@ import {
 import { DownloadOutlined, DownOutlined, RightOutlined } from '@ant-design/icons';
 import { useSession } from '../session/SessionContext';
 import {
-  useAllTeachers, useDailyRange, useSurveyList, useSurveyResponses,
+  useAllTeachers, useDailyRange, useSurvey, useSurveyList, useSurveyResponses,
 } from '../api/queries';
 import { surveysApi } from '../api/endpoints';
 import { saveBlob } from '../api/download';
@@ -20,11 +20,6 @@ import {
 import { colors } from '../theme';
 
 const fmtDate = (d) => d.format('YYYY-MM-DD');
-const KEY_SCORES = {
-  daily: [['fatigue_score', 'Усталость'], ['stress_score', 'Стресс'], ['emotional_exhaustion_today', 'Истощение']],
-  weekly: [['fatigue_frequency', 'Усталость'], ['emotional_drain_frequency', 'Истощение'], ['sleep_disruption', 'Сон']],
-  monthly: [['persistent_exhaustion', 'Истощение'], ['morning_dread', 'Тяжесть утром'], ['irritability', 'Раздражительность']],
-};
 const EXPORT_FORMATS = [
   { key: 'xlsx', label: 'Excel (XLSX)' },
   { key: 'csv', label: 'CSV' },
@@ -32,9 +27,13 @@ const EXPORT_FORMATS = [
 ];
 
 function Scores({ r }) {
+  const survey = useSurvey(r.school_id, r.survey_code, r.survey_version);
+  const scales = survey.data?.questions.filter((q) => q.type === 'integer_scale')
+    ?? Object.keys(r.answers).filter((id) => Number.isInteger(r.answers[id])).map((id) => ({ id }));
+  if (!scales.length) return <span className="muted">—</span>;
   return (
-    <div style={{ display: 'flex', gap: 4 }}>
-      {(KEY_SCORES[r.cadence] ?? []).map(([code, title]) => <ScoreSquare key={code} value={r.answers[code]} title={title} />)}
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+      {scales.map((q) => <ScoreSquare key={q.id} value={r.answers[q.id]} title={q.title} />)}
     </div>
   );
 }
@@ -87,7 +86,7 @@ function ResponsesTab({ schoolId, isTeacher, canExport, teacherName, teacherOpti
     ...(isTeacher ? [] : [{ title: 'Педагог', dataIndex: 'teacher_id', render: (v) => teacherName(v) }]),
     { title: 'Анкета', dataIndex: 'cadence', render: (v, r) => <span title={surveyTitle(r.survey_code)}>{CADENCE_LABELS[v] ?? v}</span> },
     { title: 'Статус', dataIndex: 'status', render: (v) => <ResponseStatus status={v} /> },
-    { title: 'Ключевые оценки', key: 'scores', render: (_, r) => <Scores r={r} /> },
+    { title: 'Оценки', key: 'scores', render: (_, r) => <Scores r={r} /> },
     { title: isTeacher ? 'Тон текста' : 'Текст', key: 'text', render: (_, r) => <TextCell r={r} own={isTeacher} /> },
   ];
 
@@ -157,8 +156,8 @@ function ResponsesTab({ schoolId, isTeacher, canExport, teacherName, teacherOpti
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: 500 }}>{CADENCE_LABELS[r.cadence]} · {periodLabel(r)}</div>
                   <div className="muted history-item-meta">{!isTeacher && `${teacherName(r.teacher_id)} · `}<ResponseStatus status={r.status} />{isTeacher && r.status === 'approved' && <ToneChip analyses={r.text_analyses} short />}</div>
+                  <div style={{ marginTop: 8 }}><Scores r={r} /></div>
                 </div>
-                <Scores r={r} />
                 <RightOutlined className="muted" aria-hidden />
               </Link>
             ))}
