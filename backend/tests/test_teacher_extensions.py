@@ -249,7 +249,9 @@ def test_survey_response_approve_and_admin_deactivate(
     assert available_surveys.status_code == 200
     assert {
         template["code"] for template in available_surveys.json()
-    } == {"daily_checkin", "monthly_wellbeing"}
+    } == {"daily_checkin"}
+    catalog = client.get(f"/api/v1/schools/{school.id}/surveys?catalog=true", headers=auth_headers)
+    assert {t["code"] for t in catalog.json()} == {"daily_checkin", "monthly_wellbeing"}
     assert client.get(
         f"/api/v1/schools/{school.id}/surveys/weekly_reflection",
         headers=auth_headers,

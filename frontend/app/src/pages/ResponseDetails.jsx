@@ -7,7 +7,7 @@ import {
 import { LeftOutlined, EditOutlined, LockOutlined } from '@ant-design/icons';
 import { useSession } from '../session/SessionContext';
 import {
-  useAllTeachers, useDeactivateResponse, useSurvey, useSurveyResponse,
+  useAllTeachers, useDeactivateResponse, useSurvey, useSurveyList, useSurveyResponse,
 } from '../api/queries';
 import {
   CADENCE_LABELS, ResponseStatus, ScoreSquare, periodLabel, TONES,
@@ -54,6 +54,9 @@ export default function ResponseDetails() {
   const r = resp.data;
   const survey = useSurvey(school?.id, r?.survey_code, r?.survey_version);
   const isOwn = Boolean(ownId) && r?.teacher_id === ownId;
+  const schedule = useSurveyList(school?.id, { enabled: isOwn && r?.status === 'draft' });
+  const canEdit = schedule.data?.some((s) => s.code === r?.survey_code
+    && s.available_on >= r.period_start && s.available_on <= r.period_end);
   const teachers = useAllTeachers(school?.id, { enabled: role !== 'teacher' });
   const teacher = teachers.data?.items.find((t) => t.id === r?.teacher_id);
   const deactivate = useDeactivateResponse(school?.id);
@@ -134,12 +137,12 @@ export default function ResponseDetails() {
         </div>
       ))}
 
-      {isOwn && !school?.archived && (!school?.started_on || r.assessment_date >= school.started_on) && r.status === 'draft' && (
+      {isOwn && canEdit && !school?.archived && (!school?.started_on || r.assessment_date >= school.started_on) && r.status === 'draft' && (
         <Alert
           type="info"
           showIcon
           message="Это черновик"
-          description="Его можно исправить и отправить, пока не закончился период анкеты."
+          description="Его можно исправить и отправить до конца сегодняшнего дня."
           action={<Link to="/my/surveys"><Button icon={<EditOutlined />}>Исправить</Button></Link>}
         />
       )}

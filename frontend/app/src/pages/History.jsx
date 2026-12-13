@@ -56,7 +56,7 @@ function ResponsesTab({ schoolId, isTeacher, canExport, teacherName, teacherOpti
   const surveyCode = params.get('survey') ?? undefined;
   const status = params.get('status') ?? undefined;
   const teacherId = params.get('teacher') ?? undefined;
-  const surveys = useSurveyList(schoolId);
+  const surveys = useSurveyList(schoolId, { catalog: true });
 
   const setFilter = (k, v) => {
     const next = new URLSearchParams(params);

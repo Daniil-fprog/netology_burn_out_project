@@ -201,11 +201,26 @@ function queueNlp(r, codes) {
   }, 5000);
 }
 
+function surveyDay() {
+  const local = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' }).format(new Date());
+  return dayjs(local);
+}
+
+function surveyOpen(cadence, day) {
+  return cadence === 'daily' || (day.day() === 5 && (cadence === 'weekly'
+    || (cadence === 'monthly' && day.add(7, 'day').month() !== day.month())));
+}
+
 function ownResponse(user, schoolId, id) {
   requireSchool(user, schoolId, ['teacher']);
   const own = requireOwnTeacher(user, schoolId);
   const r = db.responses.find((x) => x.id === id && x.school_id === schoolId);
   if (!r || r.teacher_id !== own.id) throw new ApiError(404, 'Ответ не найден');
+  const today = surveyDay();
+  if (!surveyOpen(r.cadence, today)) throw new ApiError(403, 'Сегодня эта анкета недоступна');
+  if (r.cadence !== 'daily' && db.period(r.cadence, today.format('YYYY-MM-DD'))[0] !== r.period_start) {
+    throw new ApiError(409, 'Период этого черновика уже закончился');
+  }
   if (r.assessment_date < own.started_on) throw new ApiError(403, 'Архивная анкета доступна только для чтения');
   return r;
 }
@@ -532,9 +547,12 @@ const routes = [
   },
   {
     method: 'GET', path: '/api/v1/schools/:schoolId/surveys',
-    handle: ({ user, params }) => {
+    handle: ({ user, params, query }) => {
       requireSchool(user, params.schoolId, SURVEY_ROLES);
-      return db.surveys.map((s) => ({
+      const today = surveyDay();
+      const scheduled = query.catalog !== 'true' && !isAdmin(user) && hasAny(user, ['teacher']);
+      return db.surveys.filter((s) => !scheduled || surveyOpen(s.cadence, today)).map((s) => ({
+        ...(scheduled && { available_on: today.format('YYYY-MM-DD'), available_until: today.add(1, 'day').format('YYYY-MM-DD') + 'T00:00:00+03:00' }),
         code: s.code, version: s.version, title: s.title, cadence: s.cadence,
         estimated_minutes: s.estimated_minutes, status: s.status, is_current: s.is_current,
       }));
@@ -573,7 +591,9 @@ const routes = [
       const t = requireOwnTeacher(user, params.schoolId);
       if (body.consent_given !== true) throw new ApiError(422, 'Нужно согласие на обработку ответов');
       const s = surveyByCode(body.survey_code, body.survey_version);
-      const date = db.TODAY;
+      const today = surveyDay();
+      if (!surveyOpen(s.cadence, today)) throw new ApiError(403, 'Сегодня эта анкета недоступна');
+      const date = today.format('YYYY-MM-DD');
       const [ps, pe] = db.period(s.cadence, date);
       if (db.responses.some((r) => r.teacher_id === t.id && r.cadence === s.cadence && r.period_start === ps && r.status !== 'deactivated')) {
         throw new ApiError(409, 'Активный ответ на этот период уже существует');

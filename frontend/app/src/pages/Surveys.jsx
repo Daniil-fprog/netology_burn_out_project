@@ -14,8 +14,7 @@ const ORDER = ['daily', 'weekly', 'monthly'];
 const TAB_NAMES = { daily: 'День', weekly: 'Неделя', monthly: 'Месяц' };
 const fmtDate = (d) => d.format('YYYY-MM-DD');
 
-function currentPeriod(cadence) {
-  const t = dayjs();
+function currentPeriod(cadence, t) {
   if (cadence === 'daily') return { start: fmtDate(t), label: t.format('D MMMM') };
   if (cadence === 'weekly') {
     const s = t.startOf('isoWeek');
@@ -35,14 +34,15 @@ export default function Surveys() {
   const { school, teacherId } = useSession();
   const { message } = App.useApp();
   const list = useSurveyList(school?.id);
-  const monthStart = fmtDate(dayjs().startOf('month').isBefore(dayjs().startOf('isoWeek')) ? dayjs().startOf('month') : dayjs().startOf('isoWeek'));
-  const recent = useSurveyResponses(school?.id, { dateFrom: monthStart, dateTo: fmtDate(dayjs()), pageSize: 100 }, { enabled: Boolean(teacherId) });
+  const today = dayjs(list.data?.[0]?.available_on);
+  const monthStart = fmtDate(today.startOf('month').isBefore(today.startOf('isoWeek')) ? today.startOf('month') : today.startOf('isoWeek'));
+  const recent = useSurveyResponses(school?.id, { dateFrom: monthStart, dateTo: fmtDate(today), pageSize: 100 }, { enabled: Boolean(teacherId && list.data) });
   const save = useSaveSurveyResponse(school?.id);
 
   const tabs = useMemo(() => {
     const surveys = (list.data ?? []).filter((s) => s.is_current !== false);
     return ORDER.map((c) => surveys.find((s) => s.cadence === c)).filter(Boolean).map((s) => {
-      const p = currentPeriod(s.cadence);
+      const p = currentPeriod(s.cadence, dayjs(s.available_on));
       const resp = recent.data?.items.find((r) => r.survey_code === s.code && r.period_start === p.start && r.status !== 'deactivated') ?? null;
       return { ...s, period: p, response: resp };
     });
@@ -50,7 +50,7 @@ export default function Surveys() {
 
   const [code, setCode] = useState(null);
   const tab = tabs.find((t) => t.code === code) ?? tabs[0];
-  const response = recent.data ? tab?.response ?? null : undefined;
+  const response = recent.data && !recent.isPlaceholderData ? tab?.response ?? null : undefined;
   const survey = useSurvey(school?.id, tab?.code, response?.survey_version);
 
   const [answers, setAnswers] = useState({});
@@ -61,7 +61,7 @@ export default function Surveys() {
     setAnswers(response?.answers ?? {});
     setConsent(Boolean(response));
     setEditing(!response);
-  }, [tab?.code, response?.id, response?.lock_version, response?.status]);
+  }, [tab?.code, tab?.period.start, response === undefined, response?.id, response?.lock_version, response?.status]);
 
   const questions = survey.data?.questions ?? [];
   const missing = questions.filter((q) => q.required && !isAnswered(answers[q.id]));
@@ -98,11 +98,19 @@ export default function Surveys() {
     );
   }
 
+  if (list.isError || recent.isError || survey.isError || list.isPaused) {
+    return <div className="page"><Alert type="error" showIcon message="Не удалось загрузить анкеты"
+      action={<Button onClick={() => [list, recent, survey].filter((q) => q.isError || q.isPaused).forEach((q) => q.refetch())}>Повторить</Button>} /></div>;
+  }
+  if (list.isSuccess && !tab) {
+    return <div className="page"><Alert type="info" message="Сегодня нет доступных анкет" /></div>;
+  }
+
   const loading = list.isPending || response === undefined || survey.isPending;
 
   return (
     <div className="page page--surveys">
-      <PageHead title="Анкеты" sub="Самочувствие за день, неделю и месяц" />
+      <PageHead title="Анкеты" sub="Доступные сегодня анкеты" />
       <div className="surveys-grid">
       <div className="surveys-side">
 
@@ -129,7 +137,7 @@ export default function Surveys() {
               <EditOutlined aria-hidden />
               <div>
                 <b>Черновик сохранён {dayjs(response.updated_at).format('D MMMM в HH:mm')}</b>
-                <div className="muted">Ответы можно поправить, пока анкета не отправлена. После отправки — только просмотр.</div>
+                <div className="muted">Исправить и отправить черновик можно до конца сегодняшнего дня.</div>
               </div>
             </div>
           )}
@@ -138,7 +146,7 @@ export default function Surveys() {
               <CheckCircleOutlined aria-hidden />
               <div>
                 <b>Анкета отправлена {dayjs(response.approved_at).format('D MMMM в HH:mm')}</b>
-                <div>Следующая — {tab.cadence === 'daily' ? 'завтра' : tab.cadence === 'weekly' ? 'на следующей неделе' : 'в следующем месяце'}. <Link to={`/history/${response.id}`}>Посмотреть ответы</Link></div>
+                <div>Следующая — {tab.cadence === 'daily' ? 'завтра' : tab.cadence === 'weekly' ? 'в следующую пятницу' : 'в последнюю пятницу следующего месяца'}. <Link to={`/history/${response.id}`}>Посмотреть ответы</Link></div>
                 {response.text_analyses?.length > 0 && (
                   <div className="survey-banner-tone">Тон вашего комментария: <ToneChip analyses={response.text_analyses} /></div>
                 )}

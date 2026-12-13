@@ -1,12 +1,14 @@
 import csv
 import io
 import json
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
+from app.core.config import APP_TIMEZONE
 from app.core.enum import (
     AuditAction,
     AuditEntityType,
@@ -48,6 +50,8 @@ from app.services.survey_service import (
     validate_answers,
     calculate_survey_period,
     current_local_date,
+    require_survey_open,
+    survey_open,
 )
 from app.services.text_analysis_service import (
     create_text_analysis_task,
@@ -63,13 +67,18 @@ router = APIRouter(tags=["Teacher surveys"])
 @router.get("/schools/{school_id}/surveys")
 def list_surveys(
     school_id: str,
+    catalog: bool = False,
     db: Session = Depends(get_db),
     user: UserModel = Depends(get_current_user),
 ):
     """Возвращает доступные шаблоны с учётом роли пользователя."""
 
     require_school_access(db, user.id, school_id, SURVEY_ROLES)
-    is_system_admin = RoleCode.SYSTEM_ADMIN in user_role_codes(db, user.id)
+    roles = user_role_codes(db, user.id)
+    is_system_admin = RoleCode.SYSTEM_ADMIN in roles
+    today = current_local_date()
+    scheduled = not catalog and RoleCode.TEACHER in roles and not is_system_admin
+    midnight = datetime.combine(today + timedelta(days=1), datetime.min.time(), ZoneInfo(APP_TIMEZONE))
     query = db.query(SurveyTemplateModel)
     if not is_system_admin:
         query = query.filter_by(
@@ -89,8 +98,10 @@ def list_surveys(
             "estimated_minutes": x.estimated_minutes,
             "status": x.status,
             "is_current": x.is_current,
+            **({"available_on": today, "available_until": midnight} if scheduled else {}),
         }
         for x in rows
+        if not scheduled or survey_open(x.cadence, today)
     ]
 
 
@@ -166,6 +177,7 @@ def create_response(
     teacher_id = teacher.id
     template = get_template(db, data.survey_code, data.survey_version)
     assessment_date = current_local_date()
+    require_survey_open(template.cadence, assessment_date)
     require_current_period(teacher, assessment_date)
     period_start, period_end = calculate_survey_period(
         template.cadence,
@@ -250,6 +262,7 @@ def approve_response(
         item = get_response(db, school_id, response_id)
         if item.teacher_id != own_teacher.id:
             raise HTTPException(status_code=404, detail="Ответ не найден")
+        require_survey_open(item.cadence, current_local_date(), item.period_start)
         require_current_period(own_teacher, item.assessment_date)
         if item.status != SurveyResponseStatus.DRAFT:
             raise HTTPException(
@@ -298,6 +311,7 @@ def correct_response(
     item = get_response(db, school_id, response_id)
     if item.teacher_id != own_teacher.id:
         raise HTTPException(status_code=404, detail="Ответ не найден")
+    require_survey_open(item.cadence, current_local_date(), item.period_start)
     require_current_period(own_teacher, item.assessment_date)
     if item.status != SurveyResponseStatus.DRAFT:
         raise HTTPException(

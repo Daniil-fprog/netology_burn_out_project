@@ -267,7 +267,7 @@ body { background: #F4F7F6; color: #1E2B28; -webkit-font-smoothing: antialiased;
 .link-btn { padding: 0 !important; height: auto !important; align-self: flex-start; }
 
 /* ---------- анкеты ---------- */
-.survey-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 12px; }
+.survey-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; margin-bottom: 12px; }
 .survey-tab { font: inherit; color: inherit; cursor: pointer; background: #fff; border: 1px solid #DCE5E2; border-radius: 12px; padding: 10px 4px; text-align: center; }
 .survey-tab--on { border: 2px solid #1F7A6D; padding: 9px 3px; }
 .survey-tab:focus-visible { outline: 2px solid #1F7A6D; outline-offset: 2px; }
@@ -459,7 +459,7 @@ body { background: #F4F7F6; color: #1E2B28; -webkit-font-smoothing: antialiased;
 @media (min-width: 1100px) {
   .surveys-grid { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 24px; align-items: start; }
   .surveys-side { position: sticky; top: 24px; }
-  .surveys-side .survey-tabs { grid-template-columns: 1fr; gap: 8px; }
+  .surveys-side .survey-tabs { grid-auto-flow: row; grid-template-columns: 1fr; gap: 8px; }
   .surveys-side .survey-tab { display: grid; grid-template-columns: 1fr auto; grid-template-areas: "name badge" "period badge"; text-align: left; padding: 12px 14px; align-items: center; }
   .surveys-side .survey-tab--on { padding: 11px 13px; background: #F4FAF8; }
   .survey-tab-name { grid-area: name; font-size: 16px; }

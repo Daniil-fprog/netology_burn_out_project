@@ -162,6 +162,25 @@ def current_local_date() -> date:
     return datetime.now(ZoneInfo(APP_TIMEZONE)).date()
 
 
+def survey_open(cadence: str, day: date) -> bool:
+    if cadence == SurveyCadence.DAILY:
+        return True
+    if day.weekday() != 4:
+        return False
+    return cadence == SurveyCadence.WEEKLY or (
+        cadence == SurveyCadence.MONTHLY and day.day + 7 > monthrange(day.year, day.month)[1]
+    )
+
+
+def require_survey_open(cadence: str, day: date, period_start: date | None = None) -> None:
+    if not survey_open(cadence, day):
+        when = "по пятницам" if cadence == SurveyCadence.WEEKLY else "в последнюю пятницу месяца"
+        raise HTTPException(403, f"Эту анкету можно заполнить и отправить только {when}")
+    if period_start and cadence != SurveyCadence.DAILY:
+        if calculate_survey_period(cadence, day)[0] != period_start:
+            raise HTTPException(409, "Период этого черновика уже закончился")
+
+
 def calculate_survey_period(
     cadence: SurveyCadence | str,
     assessment_date: date,

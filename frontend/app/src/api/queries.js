@@ -120,11 +120,16 @@ export function useSaveDay(schoolId) {
   });
 }
 
-export const useSurveyList = (schoolId) => useQuery({
-  queryKey: ['schools', schoolId, 'surveys'],
-  queryFn: ({ signal }) => surveysApi.list(schoolId, { signal }),
-  enabled: Boolean(schoolId),
-  staleTime: 60 * 60_000,
+export const useSurveyList = (schoolId, { catalog = false, enabled = true } = {}) => useQuery({
+  queryKey: ['schools', schoolId, 'surveys', catalog ? 'catalog' : 'today'],
+  queryFn: ({ signal }) => surveysApi.list(schoolId, { signal, query: { catalog } }),
+  enabled: Boolean(schoolId) && enabled,
+  staleTime: catalog ? 60 * 60_000 : 0,
+  refetchOnWindowFocus: !catalog,
+  refetchInterval: catalog ? false : (query) => {
+    const until = Date.parse(query.state.data?.[0]?.available_until);
+    return until > Date.now() ? until - Date.now() + 100 : 60_000;
+  },
 });
 
 export const useSurvey = (schoolId, code, version) => useQuery({
