@@ -51,11 +51,44 @@ export function useSchoolAdmin() {
       mutationFn: ({ schoolId, body }) => schoolsApi.createTeacher(schoolId, body),
       onSuccess: (_, { schoolId }) => qc.invalidateQueries({ queryKey: ['schools', schoolId, 'teachers'] }),
     }),
-    addMember: useMutation({
-      mutationFn: ({ schoolId, body }) => schoolsApi.addMember(schoolId, body),
-      onSuccess: (_, { schoolId }) => qc.invalidateQueries({ queryKey: ['schools', schoolId] }),
-    }),
   };
+}
+
+export function useUserAccess(userId) {
+  const qc = useQueryClient();
+  const roleKey = ['users', userId, 'roles'];
+  const schoolKey = ['users', userId, 'schools'];
+  const roles = useQuery({
+    queryKey: roleKey,
+    queryFn: ({ signal }) => usersApi.roles(userId, { signal }),
+    staleTime: 0,
+  });
+  const memberships = useQuery({
+    queryKey: schoolKey,
+    queryFn: ({ signal }) => usersApi.schoolIds(userId, { signal }),
+    staleTime: 0,
+  });
+  const refresh = (key) => Promise.all([
+    qc.invalidateQueries({ queryKey: key }),
+    qc.invalidateQueries({ queryKey: ['session'] }),
+  ]);
+  const grant = useMutation({
+    mutationFn: (role) => usersApi.grantRole(userId, role),
+    onSettled: () => refresh(roleKey),
+  });
+  const revoke = useMutation({
+    mutationFn: (role) => usersApi.revokeRole(userId, role),
+    onSettled: () => refresh(roleKey),
+  });
+  const addMember = useMutation({
+    mutationFn: (schoolId) => schoolsApi.addMember(schoolId, { user_id: userId }),
+    onSettled: () => refresh(schoolKey),
+  });
+  const removeMember = useMutation({
+    mutationFn: (schoolId) => schoolsApi.removeMember(schoolId, userId),
+    onSettled: () => refresh(schoolKey),
+  });
+  return { roles, memberships, grant, revoke, addMember, removeMember };
 }
 
 export const useUsers = ({ enabled = true } = {}) => useQuery({

@@ -10,6 +10,10 @@ export const authApi = {
 };
 
 export const usersApi = {
+  roles: (id, opts) => request('GET', `${V1}/users/${id}/roles`, opts),
+  grantRole: (id, role) => request('POST', `${V1}/users/${id}/roles`, { body: { role } }),
+  schoolIds: (id, opts) => request('GET', `${V1}/users/${id}/schools`, opts),
+  revokeRole: (id, role) => request('DELETE', `${V1}/users/${id}/roles/${role}`),
   list: (opts) => request('GET', `${V1}/users/`, opts),
   get: (id, opts) => request('GET', `${V1}/users/${id}`, opts),
 };
@@ -21,6 +25,7 @@ export const schoolsApi = {
     ...opts, query: { subject, page, page_size: pageSize },
   }),
   createTeacher: (schoolId, body) => request('POST', `${school(schoolId)}/teachers`, { body }),
+  removeMember: (schoolId, id) => request('DELETE', `${school(schoolId)}/members/${id}`),
   addMember: (schoolId, body) => request('POST', `${school(schoolId)}/members`, { body }),
 };
 

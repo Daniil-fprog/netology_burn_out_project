@@ -67,15 +67,18 @@ def require_roles(
     return assigned_roles
 
 
-def assign_role(db: Session, user_id: int, role_code: RoleCode | str) -> None:
+def assign_role(db: Session, user_id: int, role_code: RoleCode | str) -> UserRoleModel:
     """Add a role to the current transaction, without committing it."""
     code = role_code.value if isinstance(role_code, RoleCode) else role_code
     role = db.query(RoleModel).filter_by(code=code).first()
     if role is None:
         raise HTTPException(status_code=422, detail="Неизвестная роль")
     exists = db.query(UserRoleModel).filter_by(user_id=user_id, role_id=role.id).first()
-    if exists is None:
-        db.add(UserRoleModel(user_id=user_id, role_id=role.id))
+    if exists is not None:
+        raise HTTPException(status_code=409, detail="Роль уже назначена")
+    assignment = UserRoleModel(user_id=user_id, role_id=role.id)
+    db.add(assignment)
+    return assignment
 
 
 def find_user_teacher_in_school(db: Session, user_id: int, school_id: str) -> TeacherModel | None:

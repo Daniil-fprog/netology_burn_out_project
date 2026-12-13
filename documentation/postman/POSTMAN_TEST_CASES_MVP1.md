@@ -83,25 +83,13 @@ ID и токены коллекция сохраняет автоматичес�
 
 Ожидается: `201`, в ответе есть строковый `id`. Он сохраняется как `teacher_id`.
 
-### Добавление пользователя в школу и назначение роли
+### Независимая выдача роли и доступа
 
-`POST /api/v1/schools/{school_id}/members`:
-
-```json
-{
-  "user_id": {{teacher_user_id}},
-  "role": "teacher"
-}
-```
-
-Ожидается: `201`, возвращены `user_id`, `school_id`, `role=teacher`.
-
-Дополнительные проверки:
-
-- повторная выдача доступа тому же пользователю — `409`;
-- роль `teacher` без связанного профиля `teachers.user_id` — `422`;
-- создание преподавателя обычным пользователем — `403`;
-- `GET /api/v1/schools/{school_id}/teachers?page=1&page_size=50` — `200`, созданный преподаватель находится в `items`.
+1. Отправьте `POST /api/v1/users/{{teacher_user_id}}/roles` с телом `{"role":"teacher"}`. Ожидается 201 и массив ролей с `teacher`.
+2. Отправьте `POST /api/v1/schools/{{school_id}}/members` с телом `{"user_id":{{teacher_user_id}}}`. Ожидается 201 и поля `id`, `user_id`, `school_id`.
+3. Повтор каждого запроса возвращает 409. Поле `role` в запросе на добавление в школу даёт 422.
+4. После остальных проверок удалите привязку через `DELETE /api/v1/schools/{{school_id}}/members/{{teacher_user_id}}` (204). Проверьте через `GET /api/v1/users/{{teacher_user_id}}/roles`, что роль сохранилась.
+5. Верните привязку и снимите роль через `DELETE /api/v1/users/{{teacher_user_id}}/roles/teacher` (200). Проверьте через `GET /api/v1/users/{{teacher_user_id}}/schools`, что школа осталась в списке.
 
 ## 5. Виды работ
 

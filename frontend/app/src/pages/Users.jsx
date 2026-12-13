@@ -6,7 +6,7 @@ import {
 } from 'antd';
 import { CheckOutlined, MinusOutlined } from '@ant-design/icons';
 import { useSession, ROLE_LABELS } from '../session/SessionContext';
-import { useSchoolAdmin, useSchools, useUsers } from '../api/queries';
+import { useSchoolAdmin, useSchools, useUserAccess, useUsers } from '../api/queries';
 import { schoolsApi } from '../api/endpoints';
 import { PageHead } from '../components/common';
 import SearchInput from '../components/SearchInput';
@@ -23,30 +23,49 @@ const RIGHTS = {
 };
 
 function AccessCard({ user, schools, profiles }) {
-  const { message } = App.useApp();
-  const [form] = Form.useForm();
-  const { addMember, createTeacher } = useSchoolAdmin();
-  const role = Form.useWatch('role', form);
-  const schoolId = Form.useWatch('school_id', form);
-  const profileHere = profiles.find((p) => p.school_id === schoolId);
-  const needProfile = role === 'teacher' && schoolId && !profileHere;
-  const busy = addMember.isPending || createTeacher.isPending;
+  const { message, modal } = App.useApp();
+  const { user: me } = useSession();
+  const { roles, memberships, grant, revoke, addMember, removeMember } = useUserAccess(user.id);
+  const { createTeacher } = useSchoolAdmin();
+  const [role, setRole] = useState();
+  const [schoolId, setSchoolId] = useState();
+  const busy = [grant, revoke, addMember, removeMember, createTeacher].some((m) => m.isPending);
+  const availableRoles = ROLES.filter((code) => !roles.data?.includes(code));
+  const linked = schools.filter((s) => memberships.data?.includes(s.id));
+  const availableSchools = schools.filter((s) => !memberships.data?.includes(s.id));
+  const admin = roles.data?.includes('system_admin');
+  const teacher = roles.data?.includes('teacher');
+  const rowStyle = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 };
 
-  const submit = async (v) => {
+  const save = async (mutation, value, text, reset) => {
     try {
-      if (needProfile) {
-        await createTeacher.mutateAsync({
-          schoolId: v.school_id,
-          body: { user_id: user.id, full_name: user.name, external_id: v.external_id.trim(), subject: v.subject.trim() },
-        });
-      }
-      await addMember.mutateAsync({ schoolId: v.school_id, body: { user_id: user.id, role: v.role } });
-      message.success(`${user.name}: доступ выдан`);
-      form.resetFields(['school_id', 'external_id', 'subject']);
+      await mutation.mutateAsync(value);
+      reset?.(undefined);
+      message.success(text);
     } catch (e) {
-      message.error(e.status === 409 ? 'У пользователя уже есть доступ к этой школе' : e.message);
+      message.error(e.message);
     }
   };
+
+  const confirmSchoolRemoval = (school) => modal.confirm({
+    title: `Отозвать доступ к школе «${school.name}» у пользователя ${user.name}?`,
+    content: admin
+      ? 'Явная привязка будет удалена. Администратор сохранит доступ ко всем школам по роли.'
+      : 'Роли, остальные школы и профиль педагога сохранятся.',
+    okText: 'Отозвать доступ',
+    okButtonProps: { danger: true },
+    cancelText: 'Отмена',
+    onOk: () => save(removeMember, school.id, 'Привязка к школе удалена'),
+  });
+
+  const confirmRevoke = (code) => modal.confirm({
+    title: `Снять роль «${ROLE_LABELS[code]}» у пользователя ${user.name}?`,
+    content: 'Роль будет снята во всех школах. Привязки к школам и профиль педагога сохранятся.',
+    okText: 'Снять роль',
+    okButtonProps: { danger: true },
+    cancelText: 'Отмена',
+    onOk: () => save(revoke, code, `Роль «${ROLE_LABELS[code]}» снята`),
+  });
 
   return (
     <Card className="side-card" aria-label="Доступ пользователя">
@@ -57,47 +76,102 @@ function AccessCard({ user, schools, profiles }) {
       </div>
 
       <div className="side-card-section">
-        <div className="side-field-label">Профиль педагога</div>
-        {profiles.length
-          ? profiles.map((p) => <div key={p.id} style={{ fontSize: 14 }}>{schools.find((s) => s.id === p.school_id)?.name} · {p.subject}</div>)
-          : <div className="muted" style={{ fontSize: 14 }}>Не связан ни с одним педагогом</div>}
+        <div className="side-field-label">Назначенные роли</div>
+        {roles.isPending ? 'Загрузка…' : roles.isError ? (
+          <Alert type="error" message={roles.error.message} action={<Button onClick={() => roles.refetch()}>Повторить</Button>} />
+        ) : roles.data.length ? roles.data.map((code) => (
+          <div key={code} style={rowStyle}>
+            <span>{ROLE_LABELS[code]}</span>
+            {user.id === me.id && code === 'system_admin' ? (
+              <span className="muted">Ваша роль</span>
+            ) : (
+              <Button danger size="small" disabled={busy} onClick={() => confirmRevoke(code)}>Снять роль</Button>
+            )}
+          </div>
+        )) : <span className="muted">Роли не назначены</span>}
+        {roles.isSuccess && availableRoles.length > 0 && (
+          <>
+            <Select
+              aria-label="Роль" placeholder="Выберите роль" style={{ width: '100%', margin: '8px 0' }}
+              value={role} onChange={setRole} disabled={busy}
+              options={availableRoles.map((code) => ({ value: code, label: ROLE_LABELS[code] }))}
+            />
+            {role && (
+              <div className="rights-preview">
+                {RIGHTS[role].map(([okay, text]) => (
+                  <div key={text} className={`right-line${okay ? '' : ' right-line--no'}`}>
+                    {okay ? <CheckOutlined aria-label="доступно" /> : <MinusOutlined aria-label="недоступно" />}
+                    <span>{text}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            <Button type="primary" disabled={busy || !availableRoles.includes(role)} loading={grant.isPending}
+              onClick={() => save(grant, role, 'Роль назначена', setRole)}>Назначить роль</Button>
+          </>
+        )}
+        <div className="muted" style={{ marginTop: 8 }}>Роли действуют во всех доступных школах.</div>
       </div>
 
       <div className="side-card-section">
-        <div className="side-field-label">Выдать доступ к школе</div>
-        <Form form={form} layout="vertical" requiredMark={false} onFinish={submit} disabled={busy}>
-          <Form.Item name="school_id" label="Школа" rules={[{ required: true, message: 'Выберите школу' }]}>
-            <Select placeholder="Школа" options={schools.map((s) => ({ value: s.id, label: s.name }))} />
-          </Form.Item>
-          <Form.Item name="role" label="Роль" rules={[{ required: true, message: 'Выберите роль' }]}>
-            <Select placeholder="Роль" options={ROLES.map((r) => ({ value: r, label: ROLE_LABELS[r] }))} />
-          </Form.Item>
-          {needProfile && (
-            <>
-              <Alert type="info" showIcon style={{ marginBottom: 12 }} message="В этой школе у пользователя нет профиля педагога — создадим его." />
-              <Form.Item name="external_id" label="Код педагога в школе" rules={[{ required: true, whitespace: true, message: 'Укажите код' }]}>
-                <Input maxLength={80} placeholder="например, t-007" />
-              </Form.Item>
-              <Form.Item name="subject" label="Предмет" rules={[{ required: true, whitespace: true, message: 'Укажите предмет' }]}>
-                <AutoComplete options={['Русский язык', 'Математика', 'История', 'Физика', 'Начальные классы'].map((value) => ({ value }))} />
-              </Form.Item>
-            </>
-          )}
-          {role && (
-            <div className="rights-preview">
-              {RIGHTS[role].map(([okay, text]) => (
-                <div key={text} className={`right-line${okay ? '' : ' right-line--no'}`}>
-                  {okay ? <CheckOutlined aria-label="доступно" /> : <MinusOutlined aria-label="недоступно" />}
-                  <span>{text}</span>
-                </div>
-              ))}
-            </div>
-          )}
-          <Button type="primary" htmlType="submit" loading={busy}>Выдать доступ</Button>
-        </Form>
+        <div className="side-field-label">Доступ к школам</div>
+        {admin && <Alert type="info" message="Администратору доступны все школы. Ниже указаны отдельные привязки, которые сохранятся после снятия роли." />}
+        {memberships.isPending ? 'Загрузка…' : memberships.isError ? (
+          <Alert type="error" message={memberships.error.message} action={<Button onClick={() => memberships.refetch()}>Повторить</Button>} />
+        ) : linked.length ? linked.map((school) => (
+          <div key={school.id} style={rowStyle}>
+            <span style={{ overflowWrap: 'anywhere' }}>{school.name}</span>
+            <Button danger size="small" disabled={busy} onClick={() => confirmSchoolRemoval(school)}>
+              {admin ? 'Отвязать' : 'Отозвать доступ'}
+            </Button>
+          </div>
+        )) : <span className="muted">Нет привязок к школам</span>}
+        {memberships.isSuccess && availableSchools.length > 0 && (
+          <>
+            <Select
+              aria-label="Школа" placeholder="Выберите школу" style={{ width: '100%', margin: '8px 0' }}
+              showSearch optionFilterProp="label" value={schoolId} onChange={setSchoolId} disabled={busy}
+              options={availableSchools.map((s) => ({ value: s.id, label: s.name }))}
+            />
+            <Button type="primary" disabled={busy || !availableSchools.some((s) => s.id === schoolId)} loading={addMember.isPending}
+              onClick={() => save(addMember, schoolId, 'Школа добавлена', setSchoolId)}>Выдать доступ</Button>
+          </>
+        )}
       </div>
-      <div className="side-card-note" style={{ marginBottom: 0 }}>
-        Роль действует во всех школах пользователя. Снять роль или доступ пока нельзя — в API нет такой операции.
+
+      <div className="side-card-section">
+        <div className="side-field-label">Профиль педагога</div>
+        {profiles.map((p) => (
+          <div key={p.id}>
+            {schools.find((s) => s.id === p.school_id)?.name} · {p.subject}
+            {teacher && memberships.isSuccess && !memberships.data.includes(p.school_id) && !admin && (
+              <Alert type="warning" message="Для работы преподавателем выдайте доступ к школе профиля." />
+            )}
+          </div>
+        ))}
+        {!profiles.length && !teacher && <span className="muted">Профиль не создан</span>}
+        {!profiles.length && teacher && (
+          <>
+            <p className="muted">Для работы преподавателем нужен профиль в одной из назначенных школ.</p>
+            {linked.length > 0 && (
+              <Form key={linked.map((s) => s.id).join()} layout="vertical" disabled={busy} onFinish={(v) => save(createTeacher, {
+                schoolId: v.school_id,
+                body: { user_id: user.id, full_name: user.name, external_id: v.external_id.trim(), subject: v.subject.trim() },
+              }, 'Профиль создан')}>
+                <Form.Item name="school_id" label="Школа профиля" rules={[{ required: true, message: 'Выберите школу' }]}>
+                  <Select options={linked.map((s) => ({ value: s.id, label: s.name }))} />
+                </Form.Item>
+                <Form.Item name="external_id" label="Код педагога в школе" rules={[{ required: true, whitespace: true, message: 'Укажите код' }]}>
+                  <Input maxLength={80} placeholder="например, t-007" />
+                </Form.Item>
+                <Form.Item name="subject" label="Предмет" rules={[{ required: true, whitespace: true, message: 'Укажите предмет' }]}>
+                  <AutoComplete options={['Русский язык', 'Математика', 'История', 'Физика', 'Начальные классы'].map((value) => ({ value }))} />
+                </Form.Item>
+                <Button htmlType="submit" loading={createTeacher.isPending}>Создать профиль</Button>
+              </Form>
+            )}
+          </>
+        )}
       </div>
     </Card>
   );
@@ -109,13 +183,24 @@ export default function Users() {
   const schools = schoolsQ.data ?? [];
   const teacherLists = useQueries({
     queries: schools.map((s) => ({
-      queryKey: ['schools', s.id, 'teachers', { page: 1, pageSize: 200 }],
-      queryFn: ({ signal }) => schoolsApi.teachers(s.id, { pageSize: 200 }, { signal }),
+      queryKey: ['schools', s.id, 'teachers', 'profiles'],
+      queryFn: async ({ signal }) => {
+        const profiles = [];
+        for (let page = 1; ; page += 1) {
+          const { items, total } = await schoolsApi.teachers(s.id, { page, pageSize: 200 }, { signal });
+          profiles.push(...items.map((t) => ({ ...t, school_id: s.id })));
+          if (!items.length || profiles.length >= total) return profiles;
+        }
+      },
     })),
   });
   const profilesByUser = useMemo(() => {
     const map = {};
-    for (const q of teacherLists) for (const t of q.data?.items ?? []) if (t.user_id) (map[t.user_id] ??= []).push(t);
+    teacherLists.forEach((q) => {
+      for (const t of q.data ?? []) {
+        if (t.user_id) (map[t.user_id] ??= []).push(t);
+      }
+    });
     return map;
   }, [teacherLists]);
   const { user: me } = useSession();

@@ -4,8 +4,6 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.access import (
-    assign_role,
-    find_user_teacher_in_school,
     require_roles,
     require_school_access,
     user_role_codes,
@@ -86,35 +84,20 @@ def add_school_member(
     db: Session = Depends(get_db),
     user: UserModel = Depends(get_current_user),
 ):
-    """Добавляет пользователя в школу, назначает роль и фиксирует действие в аудите."""
+    """Предоставляет доступ к школе без изменения ролей."""
 
     require_school_access(db, user.id, school_id, {RoleCode.SYSTEM_ADMIN})
 
     if not db.query(UserModel).filter_by(id=data.user_id).first():
         raise HTTPException(status_code=404, detail="Пользователь не найден")
 
-    if (
-        data.role == RoleCode.TEACHER
-        and find_user_teacher_in_school(db, data.user_id, school_id) is None
-    ):
-        raise HTTPException(
-            status_code=422,
-            detail="Сначала свяжите учётную запись с педагогом через teachers.user_id",
-        )
+    if db.query(UserSchoolAccessModel).filter_by(
+        user_id=data.user_id, school_id=school_id
+    ).first():
+        raise HTTPException(status_code=409, detail="Доступ к школе уже выдан")
 
-    if (
-        db.query(UserSchoolAccessModel)
-        .filter_by(user_id=data.user_id, school_id=school_id)
-        .first()
-    ):
-        raise HTTPException(status_code=409, detail="Пользователь уже добавлен в школу")
-
-    values = data.model_dump(exclude={"role"})
-    member = UserSchoolAccessModel(school_id=school_id, **values)
+    member = UserSchoolAccessModel(school_id=school_id, user_id=data.user_id)
     db.add(member)
-
-    assign_role(db, data.user_id, data.role)
-
     db.flush()
 
     db.add(
@@ -124,7 +107,7 @@ def add_school_member(
             entity_type=AuditEntityType.USER_SCHOOL_ACCESS,
             entity_id=member.id,
             school_id=school_id,
-            changes={"user_id": data.user_id, "role": data.role.value},
+            changes={"user_id": data.user_id},
         )
     )
 
@@ -135,5 +118,31 @@ def add_school_member(
         "id": member.id,
         "user_id": member.user_id,
         "school_id": member.school_id,
-        "role": data.role,
     }
+
+
+@router.delete("/schools/{school_id}/members/{user_id}", status_code=204)
+def remove_school_member(
+    school_id: str,
+    user_id: int,
+    db: Session = Depends(get_db),
+    user: UserModel = Depends(get_current_user),
+):
+    """Отзывает явный доступ к одной школе, сохраняя роли и профиль."""
+
+    require_school_access(db, user.id, school_id, {RoleCode.SYSTEM_ADMIN})
+    member = db.query(UserSchoolAccessModel).filter_by(
+        school_id=school_id, user_id=user_id
+    ).first()
+    if member is None:
+        raise HTTPException(status_code=404, detail="Доступ к школе не найден")
+    db.add(AuditEventModel(
+        actor_id=user.id,
+        action=AuditAction.REVOKE,
+        entity_type=AuditEntityType.USER_SCHOOL_ACCESS,
+        entity_id=member.id,
+        school_id=school_id,
+        changes={"user_id": user_id},
+    ))
+    db.delete(member)
+    db.commit()

@@ -259,6 +259,50 @@ const routes = [
     handle: ({ user }) => { requireAdmin(user); return clone(db.users.map(({ _password, ...u }) => u)); },
   },
   {
+    method: 'GET', path: '/api/v1/users/:id/roles',
+    handle: ({ user, params }) => {
+      requireAdmin(user);
+      const target = db.users.find((u) => u.id === Number(params.id));
+      if (!target) throw new ApiError(404, 'Пользователь не найден');
+      return clone(rolesOf(target)).sort();
+    },
+  },
+  {
+    method: 'POST', path: '/api/v1/users/:id/roles',
+    handle: ({ user, params, body }) => {
+      requireAdmin(user);
+      const id = Number(params.id);
+      if (!db.users.some((u) => u.id === id)) throw new ApiError(404, 'Пользователь не найден');
+      if (Object.keys(body).length !== 1 || !['teacher', 'director', 'head', 'group_head', 'system_admin'].includes(body.role)) {
+        throw new ApiError(422, 'Укажите роль');
+      }
+      const roles = db.roles[id] ?? (db.roles[id] = []);
+      if (roles.includes(body.role)) throw new ApiError(409, 'Роль уже назначена');
+      roles.push(body.role);
+      return clone(roles).sort();
+    },
+  },
+  {
+    method: 'GET', path: '/api/v1/users/:id/schools',
+    handle: ({ user, params }) => {
+      requireAdmin(user);
+      const id = Number(params.id);
+      if (!db.users.some((u) => u.id === id)) throw new ApiError(404, 'Пользователь не найден');
+      return clone(db.access[id] ?? []).sort();
+    },
+  },
+  {
+    method: 'DELETE', path: '/api/v1/users/:id/roles/:role',
+    handle: ({ user, params }) => {
+      requireAdmin(user);
+      const id = Number(params.id);
+      if (id === user.id && params.role === 'system_admin') throw new ApiError(409, 'Нельзя снять с себя роль системного администратора');
+      if (!db.roles[id]?.includes(params.role)) throw new ApiError(404, 'Назначение роли не найдено');
+      db.roles[id] = db.roles[id].filter((r) => r !== params.role);
+      return clone(db.roles[id]).sort();
+    },
+  },
+  {
     method: 'GET', path: '/api/v1/users/:id',
     handle: ({ user, params }) => {
       requireAdmin(user);
@@ -317,15 +361,21 @@ const routes = [
     handle: ({ user, params, body }) => {
       requireSchool(user, params.schoolId, ['system_admin']);
       if (!db.users.some((u) => u.id === body.user_id)) throw new ApiError(404, 'Пользователь не найден');
-      if (body.role === 'teacher' && !db.teachers.some((t) => t.user_id === body.user_id && t.school_id === params.schoolId)) {
-        throw new ApiError(422, 'Сначала свяжите учётную запись с педагогом через teachers.user_id');
-      }
+      if (Object.keys(body).length !== 1) throw new ApiError(422, 'Передайте только user_id');
       const list = db.access[body.user_id] ?? (db.access[body.user_id] = []);
-      if (list.includes(params.schoolId)) throw new ApiError(409, 'Пользователь уже добавлен в школу');
+      if (list.includes(params.schoolId)) throw new ApiError(409, 'Доступ к школе уже выдан');
       list.push(params.schoolId);
-      const r = db.roles[body.user_id] ?? (db.roles[body.user_id] = []);
-      if (!r.includes(body.role)) r.push(body.role);
-      return { id: db.nextId('M'), user_id: body.user_id, school_id: params.schoolId, role: body.role };
+      return { id: db.nextId('M'), user_id: body.user_id, school_id: params.schoolId };
+    },
+  },
+  {
+    method: 'DELETE', path: '/api/v1/schools/:schoolId/members/:userId',
+    handle: ({ user, params }) => {
+      requireSchool(user, params.schoolId, ['system_admin']);
+      const list = db.access[params.userId] ?? [];
+      if (!list.includes(params.schoolId)) throw new ApiError(404, 'Доступ к школе не найден');
+      db.access[params.userId] = list.filter((id) => id !== params.schoolId);
+      return null;
     },
   },
   {

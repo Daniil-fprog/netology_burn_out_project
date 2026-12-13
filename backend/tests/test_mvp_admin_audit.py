@@ -89,7 +89,7 @@ def test_system_admin_has_global_school_access_and_actions_are_audited(
     access_response = client.post(
         f"/api/v1/schools/{school_id}/members",
         headers=auth_headers,
-        json={"user_id": other_user.id, "role": RoleCode.TEACHER.value},
+        json={"user_id": other_user.id},
     )
     assert access_response.status_code == 201
 
@@ -101,6 +101,13 @@ def test_system_admin_has_global_school_access_and_actions_are_audited(
     ]
     assert all(event.actor_id == test_user.id for event in events)
     assert all(event.school_id == school_id for event in events)
+    roles = f"/api/v1/users/{other_user.id}/roles"
+    assert client.get(roles, headers=auth_headers).json() == []
+    assert client.post(roles, headers=auth_headers, json={"role": "teacher"}).json() == ["teacher"]
+    member = f"/api/v1/schools/{school_id}/members/{other_user.id}"
+    assert client.delete(member, headers=auth_headers).status_code == 204
+    assert client.get(roles, headers=auth_headers).json() == ["teacher"]
+    assert db_session.get(TeacherModel, teacher_response.json()["id"]) is not None
 
 
 def test_regular_user_cannot_create_school(client, auth_headers):
@@ -258,3 +265,74 @@ def test_require_own_teacher_rejects_inactive_profile(db_session, test_user):
 
     assert exc_info.value.status_code == 403
     assert exc_info.value.detail == "Профиль преподавателя деактивирован"
+
+
+def test_revoke_global_role_and_regrant_in_existing_school(
+    client, db_session, test_user, other_user, auth_headers,
+):
+    path = f"/api/v1/users/{other_user.id}/roles"
+    assign_role(db_session, other_user.id, RoleCode.HEAD)
+    assign_role(db_session, other_user.id, RoleCode.DIRECTOR)
+    assert client.get(path, headers=auth_headers).status_code == 403
+    assert client.delete(f"{path}/head", headers=auth_headers).status_code == 403
+
+    assign_role(db_session, test_user.id, RoleCode.SYSTEM_ADMIN)
+    own_role = f"/api/v1/users/{test_user.id}/roles/system_admin"
+    assert client.delete(own_role, headers=auth_headers).status_code == 409
+    assert client.get(path, headers=auth_headers).json() == ["director", "head"]
+
+    school = SchoolModel(name="Школа")
+    db_session.add(school)
+    db_session.flush()
+    member = UserSchoolAccessModel(user_id=other_user.id, school_id=school.id)
+    db_session.add(member)
+    db_session.commit()
+    member_id = member.id
+
+    response = client.delete(f"{path}/head", headers=auth_headers)
+    assert response.status_code == 200
+    assert response.json() == ["director"]
+    assert client.delete(f"{path}/head", headers=auth_headers).status_code == 404
+    event = db_session.query(AuditEventModel).filter_by(action=AuditAction.REVOKE).one()
+    assert event.actor_id == test_user.id
+    assert event.changes == {"user_id": other_user.id, "role": "head"}
+    assert client.delete(f"{path}/director", headers=auth_headers).json() == []
+    assert db_session.get(UserSchoolAccessModel, member_id) is not None
+
+    body = {"role": "head"}
+    assert client.post(path, headers=auth_headers, json=body).status_code == 201
+    assert client.get(path, headers=auth_headers).json() == ["head"]
+    assert client.post(path, headers=auth_headers, json=body).status_code == 409
+    assert db_session.get(UserSchoolAccessModel, member_id) is not None
+
+
+def test_independent_school_access(client, db_session, test_user, other_user, auth_headers):
+    schools = [SchoolModel(name=name) for name in ("А", "Б")]
+    db_session.add_all([*schools, RoleModel(code="director", name="Директор")])
+    db_session.commit()
+    account = f"/api/v1/users/{other_user.id}"
+    roles = f"{account}/roles"
+    links = f"{account}/schools"
+    first, second = [f"/api/v1/schools/{s.id}/members" for s in schools]
+    remove = f"{first}/{other_user.id}"
+    body = {"user_id": other_user.id}
+    role = {"role": "director"}
+    assert client.get(links, headers=auth_headers).status_code == 403
+    assert client.post(roles, headers=auth_headers, json=role).status_code == 403
+    assert client.post(first, headers=auth_headers, json=body).status_code == 403
+    assert client.delete(remove, headers=auth_headers).status_code == 403
+    assign_role(db_session, test_user.id, RoleCode.SYSTEM_ADMIN)
+    assert client.post(first, headers=auth_headers, json={**body, **role}).status_code == 422
+    assert client.post(roles, headers=auth_headers, json=role).status_code == 201
+    assert client.get(links, headers=auth_headers).json() == []
+    for url in (first, second):
+        assert client.post(url, headers=auth_headers, json=body).status_code == 201
+        assert client.post(url, headers=auth_headers, json=body).status_code == 409
+    assert client.delete(remove, headers=auth_headers).status_code == 204
+    assert client.delete(remove, headers=auth_headers).status_code == 404
+    assert client.get(links, headers=auth_headers).json() == [schools[1].id]
+    assert client.get(roles, headers=auth_headers).json() == ["director"]
+    events = db_session.query(AuditEventModel).all()
+    assert {(e.action, e.entity_type) for e in events} == {
+        ("grant", "user_role"), ("grant", "user_school_access"), ("revoke", "user_school_access"),
+    }
