@@ -59,7 +59,7 @@ export const surveysApi = {
   withdraw: (schoolId, id, action) => request('POST', `${school(schoolId)}/survey-responses/${id}/${action}`),
   setStatus: (schoolId, id, status) => request('POST', `${school(schoolId)}/survey-responses/${id}/approve`, { body: { status } }),
   export: (schoolId, { format, dateFrom, dateTo, teacherId, surveyCode, status }) => request('GET', `${school(schoolId)}/surveys/exports`, {
-    query: { format, date_from: dateFrom, date_to: dateTo, teacher_id: teacherId, survey_code: surveyCode, status }, responseType: 'blob',
+    query: { format, layout: format === 'xlsx' ? undefined : 'report', date_from: dateFrom, date_to: dateTo, teacher_id: teacherId, survey_code: surveyCode, status }, responseType: 'blob',
   }),
 };
 

@@ -245,13 +245,45 @@ function compareTime(hours, reference) {
   return { hours, reference, delta, ratio: reference ? delta / reference : null, label };
 }
 
-function exportBlob(rows, format) {
-  if (format === 'json') return new Blob([JSON.stringify(rows)], { type: 'application/json' });
-  const cols = [...new Set(rows.flatMap((r) => Object.keys(r)))].sort();
-  const esc = (v) => (v == null ? '' : `"${String(v).replace(/"/g, '""')}"`);
-  const csv = [cols.join(','), ...rows.map((r) => cols.map((c) => esc(r[c])).join(','))].join('\n');
-  const type = format === 'csv' ? 'text/csv' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-  return new Blob([`﻿${csv}`], { type });
+function answerTable(responses) {
+  const first = ['Время отправки', 'Код педагога', 'Дата анкеты', 'Тип анкеты', 'Версия', 'Согласие дано'];
+  const last = ['Время согласия', 'Статус'];
+  const types = { daily: 'Ежедневная', weekly: 'Еженедельная', monthly: 'Ежемесячная' };
+  const statuses = { approved: 'Отправлена', draft: 'Черновик', deactivated: 'Деактивирована', withdrawn: 'Отозвана' };
+  const questions = { daily: [], weekly: [], monthly: [] };
+  const time = (v) => v ? dayjs(v).format('DD.MM.YYYY HH:mm:ss') : null;
+  const records = responses.map((r) => {
+    const row = {
+      'Время отправки': time(r.approved_at), 'Код педагога': 'key-' + r.teacher_id.toLowerCase(),
+      'Дата анкеты': dayjs(r.assessment_date).format('DD.MM.YYYY'), 'Тип анкеты': types[r.cadence],
+      'Версия': r.survey_version, 'Согласие дано': r.consent_given ? 'Да' : 'Нет',
+      'Время согласия': time(r.consented_at), 'Статус': statuses[r.status],
+    };
+    for (const q of surveyByCode(r.survey_code, r.survey_version).questions) {
+      if (q.type === 'long_text') continue;
+      const title = q.title.trim();
+      const name = first.includes(title) || last.includes(title) ? 'Вопрос · ' + title : title;
+      questions[r.cadence].push(name);
+      const v = r.answers[q.id];
+      row[name] = q.options?.find((o) => o.value === v)?.label ?? v;
+    }
+    return row;
+  });
+  const columns = [...first, ...new Set(Object.values(questions).flat()), ...last];
+  const rows = records.map((r) => Object.fromEntries(columns.map((c) => [c, r[c] ?? null])));
+  return { columns, rows };
+}
+
+function exportBlob(rows, format, columns) {
+  if (format === 'json') return new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json' });
+  const esc = (v) => {
+    if (v == null) return '';
+    const prefix = /^\s*[=+@-]/.test(String(v)) ? "'" : '';
+    return '"' + prefix + String(v).replace(/"/g, '""') + '"';
+  };
+  const csv = [columns, ...rows.map((r) => columns.map((c) => r[c]))]
+    .map((line) => line.map(esc).join(';')).join('\r\n');
+  return new Blob(['\uFEFF', csv], { type: 'text/csv' });
 }
 
 function rememberPeriod(t) {
@@ -651,18 +683,14 @@ const routes = [
       if (query.teacher_id) teacherInSchool(params.schoolId, query.teacher_id);
       const status = query.status ?? 'approved';
       if (!['approved', 'draft', 'deactivated', 'withdrawn'].includes(status)) throw new ApiError(422, 'Неизвестный статус');
-      const rows = db.responses
+      const responses = db.responses
         .filter((r) => !r.consent_revoked_at && r.school_id === params.schoolId && r.status === status)
         .filter((r) => !query.teacher_id || r.teacher_id === query.teacher_id)
         .filter((r) => !query.survey_code || r.survey_code === query.survey_code)
         .filter((r) => (!query.date_from || r.assessment_date >= query.date_from) && (!query.date_to || r.assessment_date <= query.date_to))
-        .sort((a, b) => a.assessment_date.localeCompare(b.assessment_date))
-        .map((r) => ({
-          response_id: r.id, teacher_key: `key-${r.teacher_id.toLowerCase()}`, survey_code: r.survey_code, survey_version: r.survey_version,
-          assessment_date: r.assessment_date, period_start: r.period_start, period_end: r.period_end,
-          consent_given: r.consent_given, consented_at: r.consented_at, ...responseDict(r, false).answers, status: r.status,
-        }));
-      const blob = exportBlob(rows, query.format ?? 'xlsx');
+        .sort((a, b) => a.assessment_date.localeCompare(b.assessment_date));
+      const { columns, rows } = answerTable(responses);
+      const blob = exportBlob(rows, query.format, columns);
       return responseType === 'blob' ? blob : rows;
     },
   },

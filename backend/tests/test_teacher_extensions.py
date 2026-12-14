@@ -615,8 +615,27 @@ def test_survey_response_approve_and_admin_deactivate(
     filtered = export("json", status="deactivated").json()
     assert len(filtered) == 1 and filtered[0]["status"] == "deactivated"
     assert "today_workload_feeling" not in filtered[0]
-    assert response_id in export("csv", status="deactivated").text
-    assert response_id not in export("csv", status="draft").text
+    import csv
+    from io import StringIO
+
+    def read_csv(status):
+        raw = export("csv", status=status).content.decode("utf-8-sig")
+        return list(csv.DictReader(StringIO(raw), delimiter=";"))
+
+    rows = read_csv("deactivated")
+    assert len(rows) == 1 and read_csv("draft") == []
+    row = rows[0]
+    assert list(row)[:2] == ["Время отправки", "Код педагога"]
+    assert row["Время отправки"] and "№ педагога" not in row
+    assert row["Согласие дано"] == "Да" and row["Статус"] == "Деактивирована"
+    assert row["Главный источник перегрузки"] == "Уроки"
+    assert row["Код педагога"] == exported_rows[0]["teacher_key"]
+    assert row["Усталость за сегодня"] == str(corrected_answers["fatigue_score"])
+    assert "Как вы ощущали сегодняшнюю рабочую нагрузку?" not in row
+    report = export("json", status="deactivated", layout="report").json()[0]
+    assert list(report) == list(row) and report["Код педагога"] == row["Код педагога"]
+    assert report["Главный источник перегрузки"] == "Уроки"
+    assert response_id in export("csv", status="deactivated", layout="raw").text
     filtered_book = load_workbook(BytesIO(export("xlsx", status="deactivated").content))
     assert "Еженедельные" not in filtered_book.sheetnames
     assert filtered_book["Ежедневные"].max_row == 6
@@ -999,3 +1018,28 @@ def test_weekly_result():
     assert weekly_result("Выше ориентира", "Высокая нагрузка")[0] == "Высокая нагрузка по часам и анкетам"
     assert weekly_result("Выше ориентира", "Низкая нагрузка")[1] == "Умеренная нагрузка"
     assert weekly_result("Нет журнала", "Высокая нагрузка")[0] == "Мало данных для оценки"
+
+
+def test_answer_table_versions_and_missing_consent():
+    from types import SimpleNamespace as Item
+    from app.services.survey_report import answer_table
+
+    def form(version, title, given):
+        q = Item(type="integer_scale", title=title, settings_jsonb={})
+        template = Item(version=version, definition_jsonb={"questions": [
+            {"title": title, "type": "integer_scale"},
+            {"title": "Необязательный вопрос", "type": "single_choice"},
+            {"title": "Личный текст", "type": "long_text"},
+        ]})
+        return Item(teacher_id="teacher", cadence="daily", template_id=version, template=template,
+                    assessment_date=date(2026, 12, 1), status="approved", approved_at=None,
+                    consented_at=None, consent_given=given, answers=[Item(question=q, value_jsonb=4)])
+
+    columns, rows = answer_table([form("1", "Стресс", True), form("2", "Усталость", False)])
+    assert columns.count("Необязательный вопрос") == 1 and "Личный текст" not in columns
+    assert [r["Стресс"] for r in rows] == [4, None]
+    assert [r["Усталость"] for r in rows] == [None, 4]
+    assert [r["Согласие дано"] for r in rows] == ["Да", "Нет"]
+    assert columns.count("Код педагога") == 1 and "№ педагога" not in columns
+    assert rows[0]["Код педагога"] == rows[1]["Код педагога"]
+    assert all(r["Время отправки"] is None for r in rows)
