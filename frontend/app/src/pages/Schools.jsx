@@ -69,44 +69,59 @@ const archiveReasons = ['Увольнение', 'Окончание трудов
 
 function TeacherPeriod({ teacher }) {
   const { school } = useSession();
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const { changePeriod } = useSchoolAdmin();
   const [open, setOpen] = useState(false);
   const [form] = Form.useForm();
   const archive = teacher.is_active;
-  const label = archive ? 'Архивировать' : 'Восстановить';
+  const scheduled = teacher.restore_on;
+  const label = archive ? 'Архивировать' : scheduled ? 'Изменить дату восстановления' : 'Восстановить';
   const dateField = archive ? 'ended_on' : 'started_on';
-  const disabledDate = (d) => d.isAfter(dayjs(), 'day')
-    || Boolean(archive && teacher.started_on && d.isBefore(teacher.started_on, 'day'))
-    || (!archive && !d.isAfter(teacher.ended_on, 'day'));
+  const earliest = archive ? (teacher.started_on ? dayjs(teacher.started_on) : undefined) : dayjs(teacher.ended_on).add(1, 'day');
+  const initialDay = scheduled ? dayjs(scheduled) : earliest?.isAfter(dayjs(), 'day') ? earliest : dayjs();
+  const cancelRestore = () => modal.confirm({
+    title: 'Отменить запланированное восстановление?',
+    content: `${teacher.full_name || teacher.external_id} останется в архиве школы «${school.name}».`,
+    okText: 'Отменить восстановление',
+    cancelText: 'Оставить дату',
+    okButtonProps: { danger: true },
+    onOk: async () => {
+      try {
+        await changePeriod.mutateAsync({ schoolId: school.id, teacherId: teacher.id, action: 'cancel-restore' });
+        message.success('Восстановление отменено');
+      } catch (e) {
+        message.error(e.message);
+      }
+    },
+  });
   const submit = async (values) => {
     try {
-      await changePeriod.mutateAsync({
+      const result = await changePeriod.mutateAsync({
         schoolId: school.id, teacherId: teacher.id, action: archive ? 'archive' : 'restore',
         body: { ...values, [dateField]: values[dateField].format('YYYY-MM-DD') },
       });
       setOpen(false);
-      message.success(archive ? 'Профиль перенесён в архив' : 'Профиль восстановлен');
+      message.success(result.restore_on
+        ? `Восстановление запланировано на ${dayjs(result.restore_on).format('DD.MM.YYYY')}`
+        : archive ? 'Профиль перенесён в архив' : 'Профиль восстановлен');
     } catch (e) {
       message.error(e.message);
     }
   };
-  if (!archive && disabledDate(dayjs())) {
-    return <span className="muted">Восстановить профиль можно с {dayjs(teacher.ended_on).add(1, 'day').format('DD.MM.YYYY')}.</span>;
-  }
   return (
     <>
       <Button danger={archive} onClick={() => setOpen(true)}>{label}</Button>
-      <Modal open={open} title={`${label} профиль · ${teacher.full_name || teacher.external_id}`}
+      {scheduled && <Button danger onClick={cancelRestore}>Отменить восстановление</Button>}
+      <Modal open={open} title={`${scheduled ? label : label + ' профиль'} · ${teacher.full_name || teacher.external_id}`}
         onCancel={() => !changePeriod.isPending && setOpen(false)} onOk={() => form.submit()}
-        confirmLoading={changePeriod.isPending} okText={label} okButtonProps={{ danger: archive }}
+        confirmLoading={changePeriod.isPending} okText={archive ? label : "Сохранить дату"} okButtonProps={{ danger: archive }}
         cancelText="Отмена" destroyOnHidden>
         <p>{school.name}</p>
         <Form form={form} layout="vertical" preserve={false} onFinish={submit} disabled={changePeriod.isPending}
-          initialValues={{ [dateField]: disabledDate(dayjs()) ? undefined : dayjs(), revoke_access: false }}>
+          initialValues={{ [dateField]: initialDay, revoke_access: false }}>
           <Form.Item name={dateField} label={archive ? 'Последний день работы включительно' : 'Первый день нового периода'}
             rules={[{ required: true, message: 'Выберите дату' }]}>
-            <DatePicker format="DD.MM.YYYY" disabledDate={disabledDate} allowClear={false} />
+            <DatePicker format="DD.MM.YYYY" minDate={earliest} maxDate={archive ? dayjs() : undefined} allowClear={false} />
           </Form.Item>
           {archive && <>
             <Form.Item name="archive_reason" label="Причина" rules={[{ required: true, message: 'Выберите причину' }]}>
@@ -118,7 +133,7 @@ function TeacherPeriod({ teacher }) {
           </>}
           <Alert type="info" showIcon message={archive
             ? 'Заполнение журналов и анкет прекратится сразу. История, аналитика и роли сохранятся.'
-            : 'Новый период должен начаться после последнего дня работы. Если доступ к школе отозван, выдайте его отдельно в разделе «Пользователи».'} />
+            : 'До выбранной даты профиль останется в архиве. В этот день он восстановится автоматически. Если доступ к школе отозван, выдайте его отдельно в разделе «Пользователи».'} />
         </Form>
       </Modal>
     </>
@@ -278,7 +293,7 @@ function SchoolRoster({ school, schools, onChangeSchool, isAdmin, canSeeSchoolAn
       <section className="directory-panel" aria-label="Педагоги школы">
         <div className="directory-toolbar">
           <SearchInput className="directory-search" aria-label="Поиск педагогов" placeholder="Имя, код или предмет" value={search} onSearch={(value) => { setSearch(value); setPage(1); }} />
-          <Select aria-label="Предмет" allowClear showSearch placeholder="Все предметы" value={subject} onChange={(value) => { setSubject(value); setPage(1); }} options={subjects.map((value) => ({ value, label: value }))} />
+          <Select aria-label="Предмет" allowClear showSearch placeholder="Предмет" value={subject} onChange={(value) => { setSubject(value); setPage(1); }} options={subjects.map((value) => ({ value, label: value }))} />
           <Select aria-label="Статус профиля" allowClear placeholder="Все профили" value={status} onChange={(value) => { setStatus(value); setPage(1); }} options={[
             { value: 'active', label: 'Активные' }, { value: 'inactive', label: 'Неактивные' },
           ]} />
@@ -298,7 +313,7 @@ function SchoolRoster({ school, schools, onChangeSchool, isAdmin, canSeeSchoolAn
                 <button className="directory-entry-title-button" type="button" onClick={() => setSelectedId(teacher.id)}>{teacher.full_name || teacher.external_id}</button>
                 <div className="directory-entry-meta">{teacher.subject} / {teacher.external_id}</div>
                 <div className="directory-tags">
-                  <span className={`directory-tag${teacher.is_active ? ' directory-tag-active' : ''}`}>{teacher.is_active ? 'Профиль активен' : 'Профиль неактивен'}</span>
+                  <span className={`directory-tag${teacher.is_active ? ' directory-tag-active' : ''}`}>{teacher.is_active ? 'Профиль активен' : teacher.restore_on ? `Восстановление с ${dayjs(teacher.restore_on).format('DD.MM.YYYY')}` : 'Профиль неактивен'}</span>
                   {isAdmin && <span className="directory-tag">{teacher.user_id != null ? 'Аккаунт связан' : 'Аккаунт не связан'}</span>}
                 </div>
               </div>
@@ -320,6 +335,7 @@ function SchoolRoster({ school, schools, onChangeSchool, isAdmin, canSeeSchoolAn
               {isAdmin && <><dt>Аккаунт</dt><dd>{selected.user_id != null ? accounts.get(selected.user_id) || 'Связан' : 'Не связан'}</dd></>}
             </dl>
             {selected.ended_on && <div>Архив · последний день работы {dayjs(selected.ended_on).format('DD.MM.YYYY')}</div>}
+            {selected.restore_on && <div><strong>Восстановление запланировано на {dayjs(selected.restore_on).format('DD.MM.YYYY')}</strong></div>}
             {selected.archive_reason && <div>Причина · {selected.archive_reason}</div>}
             {selected.previous_periods?.map((period) => (
               <div key={period.start}>{dayjs(period.start).format('DD.MM.YYYY')} — {dayjs(period.end).format('DD.MM.YYYY')}

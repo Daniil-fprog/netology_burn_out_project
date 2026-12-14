@@ -15,7 +15,8 @@ class TeacherModel(TimestampMixin, Base):
         UniqueConstraint("school_id", "external_id", name="uq_teacher_school_external"),
         UniqueConstraint("school_id", "user_id", name="uq_teacher_school_user"),
         Index("uq_teacher_active_user", "user_id", unique=True,
-              sqlite_where=text("is_active = 1"), postgresql_where=text("is_active")),
+              sqlite_where=text("is_active = 1 OR restore_on IS NOT NULL"),
+              postgresql_where=text("is_active OR restore_on IS NOT NULL")),
     )
 
     id = Column(String(36), primary_key=True, default=new_uuid)
@@ -40,6 +41,7 @@ class TeacherModel(TimestampMixin, Base):
     started_on = Column(Date)
     archive_reason = Column(String(100))
     ended_on = Column(Date)
+    restore_on = Column(Date, index=True)
     previous_periods = Column(JSON, nullable=False, default=list, server_default="[]")
 
     school = relationship("SchoolModel")

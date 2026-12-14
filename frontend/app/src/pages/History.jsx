@@ -144,7 +144,7 @@ function ReportButton({ schoolId, schoolName, range, teacherId, teacherName, sur
           const name = schoolName.trim().replace(/[\\/:*?"<>|\s\x00-\x1f]+/g, '_');
           const filename = format === 'xlsx'
             ? `Отчет_${name}_${range[0].format('DD.MM.YYYY')}_${range[1].format('DD.MM.YYYY')}.xlsx`
-            : `survey_responses_${dateKey(range[0])}_${dateKey(range[1])}.${format}`;
+            : `Ответы_${name}_${range[0].format('DD.MM.YYYY')}_${range[1].format('DD.MM.YYYY')}.${format}`;
           saveBlob(blob, filename);
         } catch (error) {
           message.error(error.message);

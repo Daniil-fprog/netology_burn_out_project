@@ -9,6 +9,7 @@ function teacherDirectory(schoolId) {
   return {
     queryKey: teacherDirectoryKey(schoolId),
     enabled: Boolean(schoolId),
+    refetchInterval: (q) => q.state.data?.some((teacher) => teacher.restore_on) ? 60_000 : false,
     retry: (failures, error) => ![401, 403, 404].includes(error.status) && failures < 2,
     queryFn: async ({ signal }) => {
       const first = await schoolsApi.teachers(schoolId, { pageSize }, { signal });

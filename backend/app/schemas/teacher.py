@@ -46,6 +46,7 @@ class TeacherOut(ORMModel):
     is_active: bool
     started_on: date | None
     ended_on: date | None
+    restore_on: date | None
     archive_reason: str | None
     previous_periods: list[dict[str, str | None]]
     created_at: datetime

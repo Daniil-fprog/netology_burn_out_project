@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from io import BytesIO
 from statistics import mean
+from zoneinfo import ZoneInfo
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -13,7 +14,7 @@ from openpyxl.utils import get_column_letter
 from sqlalchemy.orm import selectinload
 
 from app.core.config import (
-    EXCLUDED_DAY_TYPES, HIGH_THRESHOLD, HOURS_PER_DAY, LOAD_CODES, LOW_THRESHOLD, MIN_ANSWERS,
+    APP_TIMEZONE, EXCLUDED_DAY_TYPES, HIGH_THRESHOLD, HOURS_PER_DAY, LOAD_CODES, LOW_THRESHOLD, MIN_ANSWERS,
     RESOURCE_CODES, REVERSE_SCORE_SUM, WEEKLY_REFERENCE, WORKDAYS,
 )
 from app.core.enum import DailyLogStatus, DayType, SurveyQuestionType
@@ -466,6 +467,63 @@ def summary(book, school, period, days, groups, labels, directions, day_types):
 STATUS_LABELS = {"approved": "Отправлена", "draft": "Черновик", "deactivated": "Деактивирована", "withdrawn": "Отозвана"}
 
 
+def _answer_label(question, value):
+    options = question.settings_jsonb.get("options", [])
+    return next((o.get("label", value) for o in options if o["value"] == value), value)
+
+
+def _local_time(value):
+    if value is None:
+        return None
+    # SQLite stores the UTC timestamps without an offset.
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(ZoneInfo(APP_TIMEZONE)).strftime("%d.%m.%Y %H:%M:%S")
+
+
+def answer_table(responses):
+    """One record per form. Only the public questions of the selected versions are exported."""
+    first = ["Время отправки", "Код педагога", "Дата анкеты", "Тип анкеты", "Версия", "Согласие дано"]
+    last = ["Время согласия", "Статус"]
+    kinds = {"daily": "Ежедневная", "weekly": "Еженедельная", "monthly": "Ежемесячная"}
+    questions = {cadence: {} for cadence in CADENCES}
+    seen = set()
+    records = []
+
+    def heading(title):
+        title = title.strip()
+        return "Вопрос · " + title if title in first or title in last else title
+
+    for r in responses:
+        titles = questions[r.cadence]
+        if r.template_id not in seen:
+            seen.add(r.template_id)
+            for q in r.template.definition_jsonb.get("questions", []):
+                if q["type"] != SurveyQuestionType.LONG_TEXT:
+                    titles[heading(q["title"])] = None
+        key = pseudo(r.teacher_id)
+        row = {
+            "Время отправки": _local_time(r.approved_at),
+            "Код педагога": key,
+            "Дата анкеты": r.assessment_date.strftime("%d.%m.%Y"),
+            "Тип анкеты": kinds[r.cadence],
+            "Версия": r.template.version,
+            "Согласие дано": "Да" if r.consent_given else "Нет",
+            "Время согласия": _local_time(r.consented_at),
+            "Статус": STATUS_LABELS[r.status],
+        }
+        for answer in r.answers:
+            question = answer.question
+            if question.type == SurveyQuestionType.LONG_TEXT:
+                continue
+            name = heading(question.title)
+            titles[name] = None
+            row[name] = _answer_label(question, answer.value_jsonb)
+        records.append(row)
+    columns = [*first, *dict.fromkeys(title for group in questions.values() for title in group), *last]
+    return columns, [{name: row.get(name) for name in columns} for row in records]
+
+
 def build_report(db, school_id, start, end, responses, *, teacher_id=None, survey_code=None, status=None):
     filtered_forms = survey_code is not None or status is not None
     teacher_ids = {teacher_id} if teacher_id is not None else None
@@ -512,11 +570,7 @@ def build_report(db, school_id, start, end, responses, *, teacher_id=None, surve
                 scores[title] = value
                 scores_by_code[q.code] = value
             else:
-                options = {
-                    o["value"]: o.get("label", o["value"])
-                    for o in q.settings_jsonb.get("options", [])
-                }
-                value = options.get(value, value)
+                value = _answer_label(q, value)
             answers[title] = value
         consent = "Да" if response.consent_given else "Нет"
         groups[response.cadence].append(

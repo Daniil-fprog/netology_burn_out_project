@@ -30,6 +30,7 @@ export const useSchools = () => useQuery({
 
 export const useTeachers = (schoolId, params, { enabled = true } = {}) => useQuery({
   queryKey: ['schools', schoolId, 'teachers', params],
+  refetchInterval: (q) => q.state.data?.items.some((t) => t.restore_on) ? 60_000 : false,
   queryFn: ({ signal }) => schoolsApi.teachers(schoolId, params, { signal }),
   enabled: Boolean(schoolId) && enabled,
   placeholderData: keepPreviousData,

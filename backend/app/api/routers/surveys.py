@@ -61,7 +61,7 @@ from app.services.text_analysis_service import (
     create_text_analysis_task,
     enqueue_text_analysis,
 )
-from app.services.survey_report import build_report
+from app.services.survey_report import answer_table, build_report
 from app.services.workload_analytic_service import pseudo, safe_cell
 from app.utils.pagination import paginate
 
@@ -438,6 +438,7 @@ def response(
 def export_surveys(
     school_id: str,
     format: str = Query("xlsx", pattern="^(xlsx|csv|json)$"),
+    layout: str | None = Query(None, pattern="^(report|raw)$"),
     date_from: date | None = None,
     date_to: date | None = None,
     teacher_id: str | None = None,
@@ -474,6 +475,7 @@ def export_surveys(
         selectinload(SurveyResponseModel.answers).joinedload(SurveyAnswerModel.question),
         selectinload(SurveyResponseModel.template),
     ).order_by(SurveyResponseModel.assessment_date, SurveyResponseModel.id).all()
+    report = layout == "report" or (layout is None and format == "csv")
     if format == "xlsx":
         school = db.get(SchoolModel, school_id)
         name = re.sub(r'[\\/:*?"<>|\s\x00-\x1f]+', "_", school.name.strip())
@@ -484,6 +486,8 @@ def export_surveys(
             db, school_id, date_from, date_to, responses,
             teacher_id=teacher_id, survey_code=survey_code, status=status,
         )
+    elif report:
+        columns, rows = answer_table(responses)
     else:
         rows = []
         for item in responses:
@@ -525,25 +529,26 @@ def export_surveys(
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
         )
-    columns = (
-        sorted({k for row in rows for k in row})
-        if rows
-        else [
-            "response_id",
-            "status",
-            "teacher_key",
-            "survey_code",
-            "survey_version",
-            "assessment_date",
-            "period_start",
-            "period_end",
-            "consent_given",
-            "consented_at",
-        ]
-    )
+    if not report:
+        columns = (
+            sorted({k for row in rows for k in row})
+            if rows
+            else [
+                "response_id",
+                "status",
+                "teacher_key",
+                "survey_code",
+                "survey_version",
+                "assessment_date",
+                "period_start",
+                "period_end",
+                "consent_given",
+                "consented_at",
+            ]
+        )
     if format == "json":
         return StreamingResponse(
-            io.BytesIO(json.dumps(rows, ensure_ascii=False).encode()),
+            io.BytesIO(json.dumps(rows, ensure_ascii=False, indent=2 if report else None).encode()),
             media_type="application/json",
             headers={
                 "Content-Disposition": 'attachment; filename="survey_responses.json"'
@@ -551,9 +556,9 @@ def export_surveys(
         )
     if format == "csv":
         output = io.StringIO()
-        writer = csv.DictWriter(output, fieldnames=columns, extrasaction="ignore")
-        writer.writeheader()
-        writer.writerows(rows)
+        writer = csv.writer(output, delimiter=";" if report else ",")
+        writer.writerow([safe_cell(name) for name in columns])
+        writer.writerows([safe_cell(row.get(name)) for name in columns] for row in rows)
         return StreamingResponse(
             iter([output.getvalue().encode("utf-8-sig")]),
             media_type="text/csv",
