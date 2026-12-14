@@ -495,6 +495,62 @@ def test_survey_response_approve_and_admin_deactivate(
     assert "today_workload_feeling" not in exported_rows[0]
     assert exported_rows[0]["main_overload_source"] == "teaching"
 
+    from io import BytesIO
+    from openpyxl import load_workbook
+    from app.models.workload import ActualWorkEntryModel, DailyWorkLogModel
+
+    work = WorkTypeModel(code="sample", name="=1+1", category_group="teaching")
+    for day, status in [(15, "completed"), (16, "draft"), (17, "completed"), (18, "completed")]:
+        log = DailyWorkLogModel(
+            teacher_id=teacher.id, work_date=date(2026, 11, day),
+            day_type="workday", status=status, comment="Скрытая запись",
+            entries=[
+                ActualWorkEntryModel(work_type=work, location="school", duration_hours=4),
+                ActualWorkEntryModel(work_type=work, location="home", duration_hours=1.5),
+            ],
+        )
+        db_session.add(log)
+    db_session.commit()
+    report = client.get(
+        f"{root}/surveys/exports", headers=admin_headers,
+        params={"format": "xlsx", "date_from": "2026-11-16", "date_to": "2026-11-18"},
+    )
+    assert report.status_code == 200
+    from urllib.parse import unquote
+    assert unquote(report.headers["content-disposition"]).endswith(
+        "Отчет_Школа_с_опросами_16.11.2026_18.11.2026.xlsx"
+    )
+    book = load_workbook(BytesIO(report.content))
+    assert book["Сводка"]["C6"].value == 11
+    assert book["Сводка"]["L11"].value == "Мало данных для оценки"
+    daily = book["Ежедневные"]
+    assert daily.max_row == 7
+    for name in ("Ежедневные", "Еженедельные", "Ежемесячные"):
+        assert book[name]["D5"].value == "Школа"
+        assert book[name]["E5"].value == "Согласие"
+        assert book[name]["F5"].value == "Версия опроса"
+    assert daily["F6"].value is None
+    assert daily["F7"].value == exported_rows[0]["survey_version"]
+    assert daily["E6"].value == "Нет анкеты"
+    assert daily["E7"].value == "Да"
+    assert daily["D6"].value == daily["D7"].value == school.name
+    assert daily["K6"].value == "Нет"
+    assert daily["L6"].value is None
+    assert daily["B7"].value.date() == date(2026, 11, 18)
+    assert daily["C7"].value == exported_rows[0]["teacher_key"]
+    assert [cell.value for cell in daily[7][6:10]] == [5.5, 4, 1.5, 0]
+    assert daily["L7"].value == corrected_answers["fatigue_score"]
+    assert "Уроки" in [cell.value for cell in daily[7]]
+    work_sheet = book["Виды работ"]
+    assert work_sheet["C5"].data_type == "s"
+    assert work_sheet["C5"].value == "=1+1"
+    assert work_sheet["B7"].value == daily["C7"].value
+    assert [cell.value for cell in work_sheet[7][2:5]] == [8, 3, 11]
+    contents = str([row for ws in book for row in ws.values])
+    assert "Скрытая запись" not in contents
+    assert corrected_answers["today_workload_feeling"] not in contents
+    assert teacher.id not in contents
+
     deactivate_response = client.post(
         f"/api/v1/schools/{school.id}/survey-responses/{response_id}/approve",
         headers=admin_headers,
@@ -712,3 +768,114 @@ def test_calculate_workload_by_location():
     assert hours.other == Decimal("1.35")
     assert hours.total == hours.other + hours.at_home + hours.at_school == Decimal("4.55")
     assert calculate_workload([]).total == 0
+
+
+def test_report_merges_question_titles_across_versions(monkeypatch):
+    from io import BytesIO
+    from openpyxl import load_workbook
+    from app.services import survey_report
+
+    monkeypatch.setattr(survey_report, "work_days", lambda *_: ({}, {}))
+    db = SimpleNamespace(get=lambda *_: SimpleNamespace(name="Школа"))
+    forms = []
+    for cadence in survey_report.CADENCES:
+        for index, version in enumerate(("1.0", "2.0"), 1):
+            day = date(2026, 11, index)
+            questions = []
+            answers = []
+            for code, title, value in [
+                (f"stress_{index}", "Стресс", index),
+                ("fatigue_score", "Усталость" if index == 1 else "Усталость за день", 4),
+                ("optional", "Поддержка", None),
+            ]:
+                kind = SurveyQuestionType.INTEGER_SCALE
+                questions.append(dict(id=code, title=title, type=kind))
+                if value is not None:
+                    q = SimpleNamespace(code=code, title=title, type=kind, position=len(questions))
+                    answers.append(SimpleNamespace(question=q, value_jsonb=value))
+            template = SimpleNamespace(
+                id=cadence + version, code=cadence, version=version,
+                definition_jsonb={"questions": questions},
+            )
+            forms.append(SimpleNamespace(
+                id=template.id, teacher_id="teacher", template=template, cadence=cadence,
+                assessment_date=day, period_start=day, period_end=day, answers=answers,
+                consent_given=True, consented_at=None,
+            ))
+    report = survey_report.build_report(db, "school", None, None, forms)
+    book = load_workbook(BytesIO(report.getvalue()))
+    for name in survey_report.CADENCES.values():
+        ws = book[name]
+        headers = [cell.value for cell in ws[5]]
+        assert headers.count("Стресс") == 1
+        assert headers[-5:] == [
+            "Стресс", "Усталость", "Поддержка", "Усталость за день", "Средний балл"
+        ]
+        assert [cell.value for cell in ws[6][-5:]] == [1, 4, None, None, 2.5]
+        assert [cell.value for cell in ws[7][-5:]] == [2, None, None, 4, 3]
+        assert (ws["F6"].value, ws["F7"].value) == ("1.0", "2.0")
+
+
+def test_summary_assessment():
+    from app.services.survey_report import assessment
+
+    assert assessment(None, 0) == "Мало данных для оценки"
+    assert assessment(5, 2) == "Мало данных для оценки"
+    assert assessment(2, 3) == "Низкая нагрузка"
+    assert assessment(2.99, 3) == "Низкая нагрузка"
+    assert assessment(3, 3) == "Умеренная нагрузка"
+    assert assessment(3.99, 3) == "Умеренная нагрузка"
+    assert assessment(4, 3) == "Высокая нагрузка"
+
+
+def test_summary_keeps_teacher_hours_and_scores_separate():
+    from openpyxl import Workbook
+    from app.services.survey_report import CADENCES, ReportForm, summary
+
+    book = Workbook()
+    groups = {c: [] for c in CADENCES}
+    labels = {c: {"Стресс за сегодня": True, "Поддержка": True} for c in CADENCES}
+    directions = {c: {"Стресс за сегодня": 1, "Поддержка": -1} for c in CADENCES}
+    days = {}
+    for key, score, count in [("A", 5, 3), ("B", 1, 2)]:
+        for i in range(count):
+            day = date(2026, 11, 16 + i)
+            days[day, key] = {"school": score}
+            for forms in groups.values():
+                forms.append(ReportForm(
+                    day, key, "Да", "1", day, day, {}, {"Стресс за сегодня": score, "Поддержка": 6 - score},
+                    dict(fatigue_score=score, stress_score=score, emotional_exhaustion_today=score),
+                ))
+    summary(book, "Школа", "Ноябрь", days, groups, labels, directions)
+    ws = book["Сводка"]
+    assert ws["C6"].value == 17
+    assert (ws["B11"].value, ws["E11"].value, ws["L11"].value) == ("A", 15, "Высокая нагрузка")
+    assert (ws["B12"].value, ws["E12"].value, ws["L12"].value) == ("B", 2, "Мало данных для оценки")
+    headers = [cell.row for cell in ws["D"] if cell.value == "Стресс за сегодня"]
+    assert len(headers) == 3
+    for header in headers:
+        assert ws.cell(header, 5).value == "Поддержка"
+        assert [c.value for c in ws[header+1][1:7]] == ["A", 3, 5, 1, 5, "Высокая нагрузка"]
+        assert [c.value for c in ws[header+2][1:7]] == ["B", 2, 1, 5, None, "Мало данных для оценки"]
+        assert ws.cell(header+1, 7).fill.fgColor.rgb == ws["L11"].fill.fgColor.rgb
+        assert ws.cell(header+2, 7).fill.fgColor.rgb != ws.cell(header+1, 7).fill.fgColor.rgb
+
+
+def test_work_type_sheet_separates_teachers_and_counts_other_hours():
+    from collections import Counter
+    from openpyxl import Workbook
+    from app.services.survey_report import work_type_sheet
+
+    book = Workbook()
+    work_type_sheet(book, {
+        "B": {"Проверка": Counter(home=2)},
+        "A": {"Уроки": Counter(school=6, home=1, other=0.5)},
+    })
+    ws = book["Виды работ"]
+    assert ws.freeze_panes == "C7"
+    assert {"B5:B6", "C5:E5", "F5:H5"} <= {str(r) for r in ws.merged_cells.ranges}
+    assert (ws["C5"].value, ws["F5"].value) == ("Уроки", "Проверка")
+    assert [c.value for c in ws[6][2:]] == ["В школе", "Дома", "Итого"] * 2
+    assert [c.value for c in ws[7][1:]] == ["A", 6, 1, 7.5, 0, 0, 0]
+    assert [c.value for c in ws[8][1:]] == ["B", 0, 0, 0, 0, 2, 2]
+    assert [c.value for c in ws[9][1:]] == ["Итого по школе", 6, 1, 7.5, 0, 2, 2]

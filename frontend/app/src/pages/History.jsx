@@ -9,6 +9,7 @@ import { useSession } from '../session/SessionContext';
 import {
   useAllTeachers, useDailyRange, useSurvey, useSurveyList, useSurveyResponses,
 } from '../api/queries';
+import { API_MODE } from '../api/http';
 import { surveysApi } from '../api/endpoints';
 import { saveBlob } from '../api/download';
 import { PageHead, StatusTag, fmtH } from '../components/common';
@@ -21,9 +22,9 @@ import { colors } from '../theme';
 
 const fmtDate = (d) => d.format('YYYY-MM-DD');
 const EXPORT_FORMATS = [
-  { key: 'xlsx', label: 'Excel (XLSX)' },
-  { key: 'csv', label: 'CSV' },
-  { key: 'json', label: 'JSON' },
+  ...(API_MODE === 'mock' ? [] : [{ key: 'xlsx', label: 'Нагрузка и анкеты (Excel)' }]),
+  { key: 'csv', label: 'Ответы (CSV)' },
+  { key: 'json', label: 'Ответы (JSON)' },
 ];
 
 function Scores({ r }) {
@@ -44,14 +45,47 @@ function TextCell({ r, own }) {
   return <ToneChip analyses={r.text_analyses} short />;
 }
 
-function ResponsesTab({ schoolId, isTeacher, canExport, teacherName, teacherOptions }) {
-  const navigate = useNavigate();
+function ReportButton({ schoolId, schoolName, range }) {
   const { message } = App.useApp();
   const mobile = !Grid.useBreakpoint().md;
-  const [params, setParams] = useSearchParams();
-  const [range, setRange] = useState([dayjs().subtract(29, 'day'), dayjs()]);
-  const [pg, setPg] = useState({ page: 1, pageSize: 20 });
   const [exporting, setExporting] = useState(false);
+
+  const doExport = async (format) => {
+    setExporting(true);
+    try {
+      const blob = await surveysApi.export(schoolId, { format, dateFrom: fmtDate(range[0]), dateTo: fmtDate(range[1]) });
+      const name = schoolName.trim().replace(/[\\/:*?"<>|\s\x00-\x1f]+/g, '_');
+      const filename = format === 'xlsx'
+        ? `Отчет_${name}_${range[0].format('DD.MM.YYYY')}_${range[1].format('DD.MM.YYYY')}.xlsx`
+        : `survey_responses_${fmtDate(range[0])}_${fmtDate(range[1])}.${format}`;
+      saveBlob(blob, filename);
+    } catch (e) {
+      message.error(e.message);
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  return (
+    <Dropdown.Button
+      type="primary"
+      aria-label="Скачать отчёт"
+      loading={exporting}
+      icon={<DownOutlined />}
+      menu={{ items: EXPORT_FORMATS, onClick: ({ key }) => doExport(key) }}
+      onClick={() => doExport(API_MODE === 'mock' ? 'csv' : 'xlsx')}
+      style={{ marginLeft: 8, width: 'auto' }}
+    >
+      <DownloadOutlined />{!mobile && (API_MODE === 'mock' ? ' Экспорт CSV' : ' Отчёт Excel')}
+    </Dropdown.Button>
+  );
+}
+
+function ResponsesTab({ schoolId, range, setRange, isTeacher, canExport, teacherName, teacherOptions }) {
+  const navigate = useNavigate();
+  const mobile = !Grid.useBreakpoint().md;
+  const [params, setParams] = useSearchParams();
+  const [pg, setPg] = useState({ page: 1, pageSize: 20 });
   const surveyCode = params.get('survey') ?? undefined;
   const status = params.get('status') ?? undefined;
   const teacherId = params.get('teacher') ?? undefined;
@@ -67,18 +101,6 @@ function ResponsesTab({ schoolId, isTeacher, canExport, teacherName, teacherOpti
   const query = useSurveyResponses(schoolId, {
     dateFrom: fmtDate(range[0]), dateTo: fmtDate(range[1]), surveyCode, status, teacherId, page: pg.page, pageSize: pg.pageSize,
   });
-
-  const doExport = async (format) => {
-    setExporting(true);
-    try {
-      const blob = await surveysApi.export(schoolId, { format, dateFrom: fmtDate(range[0]), dateTo: fmtDate(range[1]) });
-      saveBlob(blob, `survey_responses_${fmtDate(range[0])}_${fmtDate(range[1])}.${format}`);
-    } catch (e) {
-      message.error(e.message);
-    } finally {
-      setExporting(false);
-    }
-  };
 
   const surveyTitle = (code) => surveys.data?.find((s) => s.code === code)?.title ?? code;
   const columns = [
@@ -133,18 +155,6 @@ function ResponsesTab({ schoolId, isTeacher, canExport, teacherName, teacherOpti
             onChange={(v) => setFilter('teacher', v)}
           />
         )}
-        {canExport && (
-          <Dropdown.Button
-            type="primary"
-            loading={exporting}
-            icon={<DownOutlined />}
-            menu={{ items: EXPORT_FORMATS, onClick: ({ key }) => doExport(key) }}
-            onClick={() => doExport('xlsx')}
-            style={{ marginLeft: 'auto', width: 'auto' }}
-          >
-            <DownloadOutlined /> Экспорт XLSX
-          </Dropdown.Button>
-        )}
       </div>
 
       {mobile ? (
@@ -181,15 +191,14 @@ function ResponsesTab({ schoolId, isTeacher, canExport, teacherName, teacherOpti
       <div className="muted" style={{ fontSize: 13, marginTop: 12, lineHeight: 1.5 }}>
         {isTeacher
           ? 'Тексты ответов и тон комментариев видите только вы.'
-          : `Тексты ответов руководителю не показываются.${canExport ? ' Экспорт — отправленные анкеты за выбранный период: педагоги под псевдонимами, без текстов, с датой согласия.' : ''}`}
+          : `Тексты ответов руководителю не показываются.${canExport ? (API_MODE === 'mock' ? ' Экспорт отправленных анкет доступен в CSV и JSON.' : ' Отчёт Excel включает завершённые журналы и отправленные анкеты всей школы за выбранные даты. Вместо имён указаны коды педагогов.') : ''}`}
       </div>
     </>
   );
 }
 
-function LogsTab({ schoolId, archived, isTeacher, teacherName, teacherOptions }) {
+function LogsTab({ schoolId, range, setRange, archived, isTeacher, teacherName, teacherOptions }) {
   const navigate = useNavigate();
-  const [range, setRange] = useState([dayjs().subtract(29, 'day'), dayjs()]);
   const [teacherId, setTeacherId] = useState();
   const [pg, setPg] = useState({ page: 1, pageSize: 20 });
   const query = useDailyRange(schoolId, {
@@ -258,7 +267,12 @@ function LogsTab({ schoolId, archived, isTeacher, teacherName, teacherOptions })
   );
 }
 
+const defaultRange = () => [dayjs().subtract(29, 'day'), dayjs()];
+
 export default function History() {
+  const [activeTab, setActiveTab] = useState('surveys');
+  const [surveyRange, setSurveyRange] = useState(defaultRange);
+  const [logRange, setLogRange] = useState(defaultRange);
   const { school, role } = useSession();
   const isTeacher = role === 'teacher';
   const canExport = ['head', 'group_head', 'system_admin'].includes(role);
@@ -278,9 +292,18 @@ export default function History() {
       />
       <Card styles={{ body: { paddingTop: 4 } }}>
         <Tabs
+          activeKey={activeTab}
+          onChange={setActiveTab}
+          tabBarExtraContent={canExport && school ? (
+            <ReportButton
+              schoolId={school.id}
+              schoolName={school.name}
+              range={activeTab === 'surveys' ? surveyRange : logRange}
+            />
+          ) : null}
           items={[
-            { key: 'surveys', label: 'Анкеты', children: <ResponsesTab {...props} /> },
-            { key: 'logs', label: 'Журналы нагрузки', children: <LogsTab {...props} /> },
+            { key: 'surveys', label: 'Анкеты', children: <ResponsesTab {...props} range={surveyRange} setRange={setSurveyRange} /> },
+            { key: 'logs', label: 'Журналы нагрузки', children: <LogsTab {...props} range={logRange} setRange={setLogRange} /> },
           ]}
         />
       </Card>

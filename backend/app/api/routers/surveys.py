@@ -1,12 +1,14 @@
 import csv
 import io
 import json
+import re
+from urllib.parse import quote
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import APP_TIMEZONE
 from app.core.enum import (
@@ -30,6 +32,7 @@ from app.core.access import (
 )
 from app.db.database import get_db
 from app.models.audit import AuditEventModel
+from app.models.organization import SchoolModel
 from app.models.survey import (
     SurveyAnswerModel,
     SurveyQuestionModel,
@@ -57,6 +60,7 @@ from app.services.text_analysis_service import (
     create_text_analysis_task,
     enqueue_text_analysis,
 )
+from app.services.survey_report import build_report
 from app.services.workload_analytic_service import pseudo, safe_cell
 from app.utils.pagination import paginate
 
@@ -449,25 +453,37 @@ def export_surveys(
         q = q.filter(SurveyResponseModel.assessment_date >= date_from)
     if date_to:
         q = q.filter(SurveyResponseModel.assessment_date <= date_to)
-    rows = []
-    for item in q.order_by(SurveyResponseModel.assessment_date).all():
-        data = response_dict(item, False)
-        rows.append(
-            {
-                "response_id": item.id,
-                "teacher_key": pseudo(item.teacher_id),
-                "survey_code": item.template.code,
-                "survey_version": item.template.version,
-                "assessment_date": str(item.assessment_date),
-                "period_start": str(item.period_start),
-                "period_end": str(item.period_end),
-                "consent_given": item.consent_given,
-                "consented_at": item.consented_at.isoformat()
-                if item.consented_at
-                else None,
-                **{k: safe_cell(v) for k, v in data["answers"].items()},
-            }
-        )
+    responses = q.options(
+        selectinload(SurveyResponseModel.answers).joinedload(SurveyAnswerModel.question),
+        selectinload(SurveyResponseModel.template),
+    ).order_by(SurveyResponseModel.assessment_date, SurveyResponseModel.id).all()
+    if format == "xlsx":
+        school = db.get(SchoolModel, school_id)
+        name = re.sub(r'[\\/:*?"<>|\s\x00-\x1f]+', "_", school.name.strip())
+        start = date_from.strftime("%d.%m.%Y") if date_from else "с_начала"
+        end = date_to.strftime("%d.%m.%Y") if date_to else "по_настоящее_время"
+        filename = f"Отчет_{name}_{start}_{end}.xlsx"
+        output = build_report(db, school_id, date_from, date_to, responses)
+    else:
+        rows = []
+        for item in responses:
+            data = response_dict(item, False)
+            rows.append(
+                {
+                    "response_id": item.id,
+                    "teacher_key": pseudo(item.teacher_id),
+                    "survey_code": item.template.code,
+                    "survey_version": item.template.version,
+                    "assessment_date": str(item.assessment_date),
+                    "period_start": str(item.period_start),
+                    "period_end": str(item.period_end),
+                    "consent_given": item.consent_given,
+                    "consented_at": item.consented_at.isoformat()
+                    if item.consented_at
+                    else None,
+                    **{k: safe_cell(v) for k, v in data["answers"].items()},
+                }
+            )
     db.add(
         AuditEventModel(
             actor_id=user.id,
@@ -475,10 +491,16 @@ def export_surveys(
             entity_type=AuditEntityType.SURVEYS,
             school_id=school_id,
             purpose=SurveyExportPurpose.RESPONSES,
-            changes={"format": format, "rows": len(rows)},
+            changes={"format": format, "rows": len(responses)},
         )
     )
     db.commit()
+    if format == "xlsx":
+        return StreamingResponse(
+            output,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
+        )
     columns = (
         sorted({k for row in rows for k in row})
         if rows
@@ -514,28 +536,6 @@ def export_surveys(
                 "Content-Disposition": 'attachment; filename="survey_responses.csv"'
             },
         )
-    from openpyxl import Workbook
-
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Ответы_значения"
-    ws.append(columns)
-    for row in rows:
-        ws.append([row.get(c) for c in columns])
-    meta = wb.create_sheet("Метаданные")
-    meta.append(["exported_at", datetime.now(timezone.utc).isoformat()])
-    meta.append(["anonymization_mode", "pseudonymized"])
-    meta.append(["data_dictionary_version", "1.0"])
-    output = io.BytesIO()
-    wb.save(output)
-    output.seek(0)
-    return StreamingResponse(
-        output,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": 'attachment; filename="survey_responses.xlsx"'},
-    )
-
-
 
 
 # Starlette resolves equal-method routes in declaration order. Static endpoints
