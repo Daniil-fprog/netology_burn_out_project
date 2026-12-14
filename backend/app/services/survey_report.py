@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from io import BytesIO
 from statistics import mean
 
@@ -11,7 +12,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from sqlalchemy.orm import selectinload
 
-from app.core.enum import DailyLogStatus, SurveyQuestionType
+from app.core.enum import DailyLogStatus, DayType, SurveyQuestionType
 from app.models.organization import SchoolModel
 from app.models.teacher import TeacherModel
 from app.models.workload import ActualWorkEntryModel, DailyWorkLogModel
@@ -36,6 +37,7 @@ def work_days(db, school_id, start, end):
     if end:
         query = query.filter(log.work_date <= end)
     days = {}
+    day_types = {}
     types = {}
     for record in query.options(
         selectinload(log.entries).joinedload(ActualWorkEntryModel.work_type)
@@ -47,7 +49,16 @@ def work_days(db, school_id, start, end):
             hours[entry.location] += entry.duration_hours
             teacher_types[entry.work_type.name][entry.location] += entry.duration_hours
         days[record.work_date, key] = hours
-    return days, types
+        day_types[record.work_date, key] = record.day_type
+    return days, types, day_types
+
+
+def day_label(day, recorded_type):
+    if recorded_type == DayType.SCHOOL_DAY:
+        return "Рабочий день"
+    if recorded_type == DayType.WEEKEND:
+        return "Выходной"
+    return "Выходной" if day.weekday() >= 5 else "Рабочий день"
 
 
 def hours_row(hours):
@@ -105,7 +116,7 @@ def sheet(book, name, title, note, widths):
 def table(book, name, note, columns, widths, rows, scores=()):
     ws = sheet(book, name, name, note, widths)
     write(ws, 5, columns, header=True)
-    ws.freeze_panes = "D6"
+    ws.freeze_panes = "E6" if columns[1] == "Тип дня" else "D6"
     ws.print_title_rows = "5:5"
     for index, values in enumerate(rows, 6):
         write(ws, index, values, scores=scores)
@@ -115,16 +126,49 @@ def table(book, name, note, columns, widths, rows, scores=()):
         band(ws, 6, "За выбранный период данных нет.", len(columns))
 
 
-def work_type_sheet(book, types):
+WEEKLY_REFERENCE = 36
+HOURS_PER_DAY = Decimal(WEEKLY_REFERENCE) / 5
+TIME_COLORS = {
+    "Нет журнала": ("EBEEF2", "495563"),
+    "Выше ориентира": ("FFDCDC", "A51B28"),
+    "На уровне ориентира": ("D5F5E3", "12613D"),
+    "Ниже ориентира": ("DBEAFE", "1E487C"),
+    "Нет рабочих дней": ("EBEEF2", "495563"),
+}
+
+
+def reference_hours(day, kind):
+    if day.weekday() >= 5 or kind in (DayType.WEEKEND, DayType.VACATION, DayType.SICK_LEAVE):
+        return Decimal(0)
+    return HOURS_PER_DAY
+
+
+def time_comparison(actual, reference):
+    if actual is None:
+        return [None, None, None, None, "Нет журнала"]
+    delta = actual - reference
+    ratio = delta / reference if reference else None
+    if not reference and not actual:
+        label = "Нет рабочих дней"
+    elif delta > 0:
+        label = "Выше ориентира"
+    elif delta < 0:
+        label = "Ниже ориентира"
+    else:
+        label = "На уровне ориентира"
+    return [actual, reference, delta, ratio, label]
+
+
+def work_type_sheet(book, types, day_types, start, end):
     totals = defaultdict(Counter)
     for work in types.values():
         for name, hours in work.items():
             totals[name].update(hours)
     names = sorted(totals, key=lambda name: (-sum(totals[name].values()), name))
-    widths = [33] + [15, 15, 15] * max(1, len(names))
+    widths = [33] + [15, 15, 15] * len(names) + [21, 21, 21, 21, 21, 28]
     ws = sheet(
         book, "Виды работ", "Виды работ · часы по педагогам",
-        "Завершённые журналы за период. В «Итого» входят и часы с местом работы «Другое».",
+        f"Ориентир для сравнения — {WEEKLY_REFERENCE} ч в неделю, 7,2 ч за будний день с завершённым журналом. Это расчётная величина без учёта индивидуального договора. Итог включает часы в других местах.",
         widths,
     )
     if not names:
@@ -137,36 +181,70 @@ def work_type_sheet(book, types):
     write(ws, 5, ["Код педагога"], header=True)
     ws.merge_cells("B5:B6")
     for index, name in enumerate(names):
-        start = 3 + 3 * index
-        write(ws, 5, [name], header=True, start=start)
-        ws.merge_cells(start_row=5, end_row=5, start_column=start, end_column=start + 2)
-        write(ws, 6, ["В школе", "Дома", "Итого"], header=True, start=start)
+        column = 3 + 3 * index
+        write(ws, 5, [name], header=True, start=column)
+        ws.merge_cells(start_row=5, end_row=5, start_column=column, end_column=column + 2)
+        write(ws, 6, ["В школе", "Дома", "Итого"], header=True, start=column)
         if index % 2:
-            ws.cell(5, start).fill = PatternFill("solid", fgColor="23796E")
-        for col in range(start, start + 3):
+            ws.cell(5, column).fill = PatternFill("solid", fgColor="23796E")
+        for col in range(column, column + 3):
             cell = ws.cell(6, col)
-            cell.fill = PatternFill("solid", fgColor="B9E0D9" if col == start + 2 else "D9EFEB")
+            cell.fill = PatternFill("solid", fgColor="B9E0D9" if col == column + 2 else "D9EFEB")
             cell.font = Font(name="Calibri", size=10, bold=True, color=GREEN)
+    first = 3 + 3 * len(names)
+    write(ws, 5, ["Все виды работ за период"], header=True, start=first)
+    ws.merge_cells(start_row=5, end_row=5, start_column=first, end_column=first + 5)
+    write(ws, 6, ["Итого, ч", "Ориентир, ч", "Отклонение, ч", "Отклонение, %", "Пропущено дней", "Оценка нагрузки"],
+          header=True, start=first)
     ws.row_dimensions[5].height = 36
-    ws.row_dimensions[6].height = 25
+    ws.row_dimensions[6].height = 32
+    band(ws, 4, "Отклонение = итог − ориентир. Процент рассчитан от ориентира. Выходные, отпуск и больничные по журналу исключены из ориентира. Пропуски — будни без завершённого журнала. По школе они суммируются по педагогам.", len(widths))
 
-    def write_hours(row, key, work, total=False):
+    # Count weekdays without iterating over every calendar date for each teacher.
+    dates = [day for day, _ in day_types]
+    start = start or min(dates)
+    end = end or max(dates)
+    weeks, remainder = divmod((end - start).days + 1, 7)
+    weekdays = weeks * 5 + sum((start.weekday() + i) % 7 < 5 for i in range(remainder))
+    recorded = Counter()
+    references = Counter()
+    for (day, key), kind in day_types.items():
+        if day.weekday() < 5:
+            recorded[key] += 1
+            references[key] += reference_hours(day, kind)
+
+    def write_hours(row, key, work, reference, missing, total=False):
         values = [key]
+        actual = Decimal(0)
         for name in names:
             hours = work.get(name, Counter())
-            values.extend([hours["school"], hours["home"], sum(hours.values())])
+            subtotal = sum(hours.values())
+            actual += Decimal(str(subtotal))
+            values.extend([hours["school"], hours["home"], subtotal])
+        comparison = time_comparison(actual, reference)
+        values.extend([*comparison[:-1], missing, comparison[-1]])
         write(ws, row, values)
-        for col in range(2, len(values) + 2):
+        for col in range(2, first + 5):
             cell = ws.cell(row, col)
-            if col > 2:
+            if 2 < col < first + 4:
                 cell.number_format = "0.00"
-            if total or (col > 2 and col % 3 == 2):
+            if total or col == first or (2 < col < first and col % 3 == 2):
                 cell.font = Font(name="Calibri", size=10, bold=True, color=GREEN)
                 cell.fill = PatternFill("solid", fgColor="B9E0D9" if total else "E0F1EE")
+        ws.cell(row, first + 2).number_format = "+0.00;-0.00;0.00"
+        ws.cell(row, first + 3).number_format = "+0.00%;-0.00%;0.00%"
+        state = ws.cell(row, first + 5)
+        shade(state, state.value, TIME_COLORS)
 
+    school_reference = Decimal(0)
+    school_missing = 0
     for row, (key, work) in enumerate(sorted(types.items()), 7):
-        write_hours(row, key, work)
-    write_hours(7 + len(types), "Итого по школе", totals, total=True)
+        reference = references[key]
+        missing = weekdays - recorded[key]
+        school_reference += reference
+        school_missing += missing
+        write_hours(row, key, work, reference, missing)
+    write_hours(7 + len(types), "Итого по школе", totals, school_reference, school_missing, total=True)
 
 
 def week(day):
@@ -221,8 +299,8 @@ def assessment(average, count):
     return "Умеренная нагрузка" if average < HIGH_THRESHOLD else "Высокая нагрузка"
 
 
-def shade(cell, state):
-    background, foreground = LOAD_COLORS[state]
+def shade(cell, state, palette=LOAD_COLORS):
+    background, foreground = palette[state]
     cell.fill = PatternFill("solid", fgColor=background)
     cell.font = Font(name="Calibri", size=10, bold=True, color=foreground)
 
@@ -268,15 +346,29 @@ def teacher_matrix(ws, row, name, forms, titles, directions):
     return row + 1
 
 
-def summary(book, school, period, days, groups, labels, directions):
-    width = max(11, 4 + max(map(len, labels.values())))
+def weekly_result(workload, state):
+    missing = "Мало данных для оценки"
+    if state == missing or workload in ("Нет журнала", "Нет рабочих дней"):
+        return missing, missing
+    over = workload == "Выше ориентира"
+    if state == "Высокая нагрузка":
+        return ("Высокая нагрузка по часам и анкетам" if over
+                else "Высокая нагрузка по анкетам без превышения часов"), state
+    if over:
+        level = "умеренная" if state == "Умеренная нагрузка" else "низкая"
+        return f"Часы выше ориентира, по анкетам нагрузка {level}", "Умеренная нагрузка"
+    return f"{state} по анкетам без превышения часов", state
+
+
+def summary(book, school, period, days, groups, labels, directions, day_types):
+    width = max(15, 4 + max(map(len, labels.values())))
     widths = [32, 21] + [21] * (width - 2)
     for titles in labels.values():
         for i, scale in enumerate(titles.values(), 2):
             if not scale:
                 widths[i] = 32
         widths[len(titles) + 3] = 32
-    widths[10] = 32
+    widths[8], widths[13], widths[14] = 32, 32, 44
     ws = sheet(
         book,
         "Сводка",
@@ -288,14 +380,21 @@ def summary(book, school, period, days, groups, labels, directions):
     hours = Counter()
     weeks = defaultdict(Counter)
     counts = Counter()
+    references = Counter()
     for (day, key), values in days.items():
+        references[key, week(day)] += reference_hours(day, day_types[day, key])
         hours.update(values)
         weeks[key, week(day)].update(values)
         counts[key, week(day)] += 1
     respondents = {form.key for group in groups.values() for form in group}
-    heading = "Оценка нагрузки"
     write(
-        ws, 5, ["Дней по журналам", *HOURS, "Ответили педагогов", *CADENCES.values()], header=True
+        ws,
+        5,
+        [
+            "Дней по журналам", *HOURS, "Ответили педагогов",
+            "Ежедневных\nанкет, шт.", "Еженедельных\nанкет, шт.", "Ежемесячных\nанкет, шт.",
+        ],
+        header=True,
     )
     write(
         ws,
@@ -316,7 +415,7 @@ def summary(book, school, period, days, groups, labels, directions):
     if not days and not respondents:
         band(ws, 9, "За выбранный период нет завершённых журналов и отправленных анкет.", 11)
         return
-    band(ws, 9, "Рабочее время и средние ежедневные оценки по неделям", 11, True)
+    band(ws, 9, "Рабочее время и средние ежедневные оценки по неделям", width, True)
     write(
         ws,
         10,
@@ -327,11 +426,15 @@ def summary(book, school, period, days, groups, labels, directions):
             "Всего, ч",
             "Дома, ч",
             "Часов на день журнала",
+            "Отклонение, ч",
+            "Отклонение, %",
+            "Оценка нагрузки",
             "Анкет",
             "Усталость",
             "Стресс",
             "Истощение",
-            heading,
+            "Оценка состояния",
+            "Итог",
         ],
         header=True,
     )
@@ -342,6 +445,7 @@ def summary(book, school, period, days, groups, labels, directions):
     for key, monday in sorted(weeks.keys() | answers.keys()):
         count = counts[key, monday]
         total, _, home, _ = hours_row(weeks.get((key, monday)))
+        _, _, delta, ratio, workload = time_comparison(total, references[key, monday])
         forms = answers[key, monday]
         averages = []
         counts_by_scale = []
@@ -353,20 +457,26 @@ def summary(book, school, period, days, groups, labels, directions):
             mean(averages) if min(counts_by_scale) else None,
             min(counts_by_scale),
         )
+        result, color = weekly_result(workload, state)
         write(
             ws,
             row,
             [
                 key, monday, count, total, home, total / count if count else None,
-                len(forms), *averages, state,
+                delta, ratio, workload, len(forms), *averages, state, result,
             ],
         )
-        shade(ws.cell(row, 12), state)
-        for col, avg, n in zip((9, 10, 11), averages, counts_by_scale):
+        ws.row_dimensions[row].height = 38
+        ws.cell(row, 8).number_format = "+0.00;-0.00;0.00"
+        ws.cell(row, 9).number_format = "+0.00%;-0.00%;0.00%"
+        shade(ws.cell(row, 10), workload, TIME_COLORS)
+        shade(ws.cell(row, 15), state)
+        shade(ws.cell(row, 16), color)
+        for col, avg, n in zip((12, 13, 14), averages, counts_by_scale):
             if avg is not None:
                 shade(ws.cell(row, col), assessment(avg, n))
         row += 1
-    band(ws, row, "Нагрузка за неделю отражает самооценку усталости, стресса и истощения. Часы работы показаны отдельно.", width)
+    band(ws, row, "Итог учитывает превышение ориентира и среднюю оценку усталости, стресса и истощения. Ориентир — 7,2 ч за заполненный будний день с теми же исключениями, что на листе «Виды работ».", width)
     band(ws, row + 1, f"Вопросы показывают исходные средние. Для балла нагрузки нужны хотя бы {MIN_ANSWERS} ответа педагога на вопрос. Восстановление, поддержка и другие ресурсы учитываются как 6 минус оценка.", width)
     band(
         ws, row + 2,
@@ -382,7 +492,7 @@ def summary(book, school, period, days, groups, labels, directions):
 
 
 def build_report(db, school_id, start, end, responses):
-    days, types = work_days(db, school_id, start, end)
+    days, types, day_types = work_days(db, school_id, start, end)
     groups = {c: [] for c in CADENCES}
     labels = {c: {} for c in CADENCES}
     directions = {c: {} for c in CADENCES}
@@ -454,7 +564,7 @@ def build_report(db, school_id, start, end, responses):
     book.remove(book.active)
     period = " ".join(filter(None, [start and f"с {start:%d.%m.%Y}", end and f"по {end:%d.%m.%Y}"]))
     school = db.get(SchoolModel, school_id).name
-    summary(book, school, period or "Все даты", days, groups, labels, directions)
+    summary(book, school, period or "Все даты", days, groups, labels, directions, day_types)
     by_teacher = defaultdict(dict)
     for (day, key), hours in days.items():
         by_teacher[key][day] = hours
@@ -464,9 +574,11 @@ def build_report(db, school_id, start, end, responses):
         widths = [16, 30, 36, 18, 18]
         rows = []
         if cadence == "daily":
+            columns.insert(1, "Тип дня")
+            widths.insert(1, 21)
             columns += [*HOURS, "Анкета"]
             widths += [13] * 4 + [17]
-            note = "Завершённые журналы и отправленные анкеты по дням. Пустое поле означает отсутствие данных. Часы за день указаны один раз."
+            note = "Тип дня берётся из журнала. Без отметки «Учебный день» или «Выходной» суббота и воскресенье считаются выходными."
             seen = set()
             for form in groups[cadence]:
                 pair = form.day, form.key
@@ -475,6 +587,7 @@ def build_report(db, school_id, start, end, responses):
                 rows.append(
                     [
                         form.day,
+                        day_label(form.day, day_types.get(pair)),
                         form.key,
                         school,
                         form.consent,
@@ -488,6 +601,7 @@ def build_report(db, school_id, start, end, responses):
                 rows.append(
                     [
                         day,
+                        day_label(day, day_types.get((day, key))),
                         key,
                         school,
                         "Нет анкеты",
@@ -497,7 +611,7 @@ def build_report(db, school_id, start, end, responses):
                         *([None] * (len(labels[cadence]) + 1)),
                     ]
                 )
-            rows.sort(key=lambda row: row[:2])
+            rows.sort(key=lambda row: (row[0], row[2]))
         else:
             columns += ["Начало периода", "Конец периода", "Дней по журналам", *HOURS]
             widths += [18, 18, 15] + [13] * 4
@@ -535,10 +649,10 @@ def build_report(db, school_id, start, end, responses):
         widths.append(18)
         note += " Средний балл рассчитан только по заполненным шкалам каждой анкеты."
         table(book, name, note, columns, widths, rows, scores)
-    work_type_sheet(book, types)
+    work_type_sheet(book, types, day_types, start, end)
     table(
         book,
-        "Реестр",
+        "Реестр анкет",
         "Педагоги обозначены псевдонимами. Выгрузка от "
         + datetime.now(timezone.utc).strftime("%d.%m.%Y %H:%M UTC"),
         [
