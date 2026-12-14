@@ -1,93 +1,189 @@
-import WithdrawalActions from '../components/WithdrawalActions';
-import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useSyncExternalStore } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import dayjs from 'dayjs';
 import { Alert, App, Button, Card, Checkbox, Skeleton } from 'antd';
-import { EditOutlined, CheckCircleOutlined } from '@ant-design/icons';
+import { CheckCircleOutlined, EditOutlined } from '@ant-design/icons';
+import { surveysApi } from '../api/endpoints';
+import { useSurvey, useSurveyList } from '../api/queries';
+import { PageHead } from '../components/common';
+import WithdrawalActions from '../components/WithdrawalActions';
+import { consentLabel, SurveyForm, ToneChip, isAnswered, isQuestionAnswered, questionId } from '../components/SurveyQuestions';
 import { useSession } from '../session/SessionContext';
 import {
-  useSaveSurveyResponse, useSurvey, useSurveyList, useSurveyResponses,
-} from '../api/queries';
-import { PageHead } from '../components/common';
-import { SurveyForm, ToneChip, consentLabel, isAnswered } from '../components/SurveyQuestions';
+  getSurveyDraft, dropSurveyDraft, subscribeToSurveyDrafts, surveyDraftKey, updateSurveyDraft,
+} from '../surveys/drafts';
+import { persistSurvey } from '../surveys/save';
+import '../surveys/surveys.css';
 
 const ORDER = ['daily', 'weekly', 'monthly'];
 const TAB_NAMES = { daily: 'День', weekly: 'Неделя', monthly: 'Месяц' };
 const fmtDate = (d) => d.format('YYYY-MM-DD');
+const normalizeAnswer = (question, value) => question.type === 'long_text' && typeof value === 'string' ? value.trim() : value;
 
-function currentPeriod(cadence, t) {
-  if (cadence === 'daily') return { start: fmtDate(t), label: t.format('D MMMM') };
+function currentPeriod(now, cadence) {
+  if (cadence === 'daily') return { start: fmtDate(now), label: now.format('D MMMM') };
   if (cadence === 'weekly') {
-    const s = t.startOf('isoWeek');
-    const e = s.add(6, 'day');
-    return { start: fmtDate(s), label: `${s.format('D MMM')} – ${e.format('D MMM')}` };
+    const start = now.startOf('isoWeek');
+    const end = start.add(6, 'day');
+    return { start: fmtDate(start), label: `${start.format('D MMM')} – ${end.format('D MMM')}` };
   }
-  return { start: fmtDate(t.startOf('month')), label: t.format('MMMM') };
+  return { start: fmtDate(now.startOf('month')), label: now.format('MMMM') };
 }
 
 const BADGE = {
-  draft: ['черновик', 'tab-badge--draft'],
+  local: ['в этой вкладке', 'tab-badge--draft'],
+  draft: ['в профиле', 'tab-badge--draft'],
   approved: ['отправлена', 'tab-badge--done'],
   none: ['не заполнена', 'tab-badge--none'],
 };
 
+function findActiveResponse(items, teacherId, tab) {
+  return items.find((r) => r.teacher_id === teacherId && r.survey_code === tab.code && r.cadence === tab.cadence
+    && r.period_start === tab.period.start && ['draft', 'approved'].includes(r.status));
+}
+
+async function activeResponses(schoolId, params, signal) {
+  const lists = await Promise.all(['draft', 'approved'].map((status) => surveysApi.responses(schoolId, { ...params, status }, { signal })));
+  return lists.flatMap((data) => data.items);
+}
+
+function focusQuestion(code, draftKey) {
+  const field = document.getElementById(questionId(code));
+  if (field?.closest('[data-survey-key]')?.dataset.surveyKey !== draftKey) return;
+  field?.scrollIntoView({ block: 'center' });
+  const focusTarget = field?.querySelector('input:checked, textarea') ?? field?.querySelector('input, button');
+  (focusTarget ?? field)?.focus({ preventScroll: true });
+}
+
 export default function Surveys() {
-  const { school, teacherId } = useSession();
+  const { school, teacherId, user } = useSession();
+  const schoolId = school?.id;
   const { message } = App.useApp();
-  const list = useSurveyList(school?.id);
-  const today = dayjs(list.data?.[0]?.available_on);
-  const monthStart = fmtDate(today.startOf('month').isBefore(today.startOf('isoWeek')) ? today.startOf('month') : today.startOf('isoWeek'));
-  const recent = useSurveyResponses(school?.id, { dateFrom: monthStart, dateTo: fmtDate(today), teacherId, pageSize: 100 }, { enabled: Boolean(teacherId && list.data) });
-  const save = useSaveSurveyResponse(school?.id);
-
-  const tabs = useMemo(() => {
-    const surveys = (list.data ?? []).filter((s) => s.is_current !== false);
-    return ORDER.map((c) => surveys.find((s) => s.cadence === c)).filter(Boolean).map((s) => {
-      const p = currentPeriod(s.cadence, dayjs(s.available_on));
-      const resp = recent.data?.items.find((r) => r.teacher_id === teacherId && r.survey_code === s.code && r.period_start === p.start && ['draft', 'approved'].includes(r.status)) ?? null;
-      return { ...s, period: p, response: resp };
+  const qc = useQueryClient();
+  const [params, setParams] = useSearchParams();
+  const list = useSurveyList(schoolId);
+  const now = dayjs(list.data?.[0]?.available_on);
+  const startOfMonth = now.startOf('month');
+  const startOfWeek = now.startOf('isoWeek');
+  const recentParams = {
+    teacherId, dateFrom: fmtDate(startOfMonth.isBefore(startOfWeek) ? startOfMonth : startOfWeek),
+    dateTo: fmtDate(now), pageSize: 100,
+  };
+  const recentKey = ['schools', schoolId, 'survey-responses', 'current', recentParams];
+  const recent = useQuery({
+    queryKey: recentKey,
+    queryFn: ({ signal }) => activeResponses(schoolId, recentParams, signal),
+    enabled: Boolean(schoolId && teacherId && list.data?.length),
+  });
+  const usableRecent = recent.data;
+  const tabs = ORDER.map((cadence) => list.data?.find((s) => s.cadence === cadence && s.is_current !== false))
+    .filter(Boolean).map((s) => {
+      const period = currentPeriod(dayjs(s.available_on), s.cadence);
+      const response = findActiveResponse(usableRecent ?? [], teacherId, { code: s.code, cadence: s.cadence, period });
+      const code = response?.survey_code ?? s.code;
+      const version = response?.survey_version ?? s.version;
+      return { ...s, code, version, period, response, key: surveyDraftKey(user?.id, schoolId, teacherId, code, period.start, version) };
     });
-  }, [list.data, recent.data, teacherId]);
-
-  const [code, setCode] = useState(null);
-  const tab = tabs.find((t) => t.code === code) ?? tabs[0];
-  const response = recent.data && !recent.isPlaceholderData ? tab?.response ?? null : undefined;
-  const survey = useSurvey(school?.id, tab?.code, response?.survey_version);
-
-  const [answers, setAnswers] = useState({});
-  const [consent, setConsent] = useState(false);
-  const [editing, setEditing] = useState(false);
-  useEffect(() => {
-    if (response === undefined) return;
-    setAnswers(response?.answers ?? {});
-    setConsent(false);
-    setEditing(!response);
-  }, [tab?.code, tab?.period.start, response === undefined, response?.id, response?.lock_version, response?.status]);
-
+  const tab = tabs.find((item) => item.code === params.get('survey')) ?? tabs[0];
+  const response = tab?.response;
+  const survey = useSurvey(schoolId, usableRecent ? tab?.code : undefined, tab?.version);
+  const local = useSyncExternalStore(subscribeToSurveyDrafts, () => getSurveyDraft(tab?.key));
   const questions = survey.data?.questions ?? [];
-  const missing = questions.filter((q) => q.required && !isAnswered(answers[q.id]));
+  const answers = { ...(response?.answers ?? {}), ...local.values };
+  const required = questions.filter((q) => q.required);
+  const missing = required.filter((q) => !isQuestionAnswered(q, answers[q.id]));
+  const answered = required.length - missing.length;
+  const localChanges = Object.keys(local.values).length > 0 || local.consent !== undefined;
   const approved = response?.status === 'approved';
-  const readOnly = approved || (response && !editing);
-  const hasConsent = response ? response.consent_given === true : consent;
+  const unsynced = approved && questions.some((q) => Object.hasOwn(local.values, q.id)
+    && normalizeAnswer(q, local.values[q.id]) !== response.answers[q.id]);
+  const hasConsent = response ? response.consent_given : Boolean(local.consent);
+  const readOnly = approved || (response && !local.editing && !localChanges);
+  const pending = Boolean(local.operation);
+
+  const changeAnswer = (id, value) => {
+    const values = { ...getSurveyDraft(tab.key).values };
+    if (Object.is(value, response?.answers?.[id])) delete values[id];
+    else values[id] = value;
+    updateSurveyDraft(tab.key, { values });
+  };
 
   const submit = async (send) => {
+    if (getSurveyDraft(tab.key).operation) return;
+    if (Date.parse(tab.available_until) <= Date.now()) {
+      message.warning('Период анкеты завершился. Обновляем список доступных анкет.');
+      list.refetch();
+      return;
+    }
     if (missing.length) {
-      message.warning(`Ответьте на обязательные вопросы — осталось ${missing.length}`);
+      if (send) {
+        message.warning('Ответьте на обязательные вопросы');
+        focusQuestion(missing[0].id, tab.key);
+      } else {
+        message.success('Черновик остался в этой вкладке');
+      }
       return;
     }
-    if (!hasConsent && (send || !response)) {
-      message.warning(response ? 'Нельзя отправить анкету без согласия на обработку ответов.' : 'Отметьте согласие на обработку ответов');
+
+    const invalid = questions.find((q) => isAnswered(answers[q.id]) && !isQuestionAnswered(q, answers[q.id]));
+    if (invalid) {
+      message.warning(`Введите не менее ${invalid.min_length} символов или очистите необязательный ответ`);
+      focusQuestion(invalid.id, tab.key);
       return;
     }
-    const clean = Object.fromEntries(Object.entries(answers).filter(([, v]) => isAnswered(v)));
+    if (!hasConsent) {
+      message.warning('Подтвердите согласие на обработку ответов');
+      document.getElementById('mera-survey-consent')?.focus();
+      return;
+    }
+
+    const clean = (values) => Object.fromEntries(questions.filter((q) => isAnswered(values[q.id]))
+      .map((q) => [q.id, normalizeAnswer(q, values[q.id])]));
+    const operation = Symbol();
+    updateSurveyDraft(tab.key, { operation, sending: send });
+    const active = () => getSurveyDraft(tab.key).operation === operation;
+    const remember = async (item) => {
+      await qc.cancelQueries({ queryKey: recentKey, exact: true });
+      if (!active()) return;
+      qc.setQueryData(recentKey, (data = []) => [item, ...data.filter((r) => r.id !== item.id)]);
+    };
+
     try {
-      await save.mutateAsync({
-        responseId: response?.id, surveyCode: tab.code, surveyVersion: survey.data.version, answers: readOnly ? undefined : clean, submit: send,
+      await qc.cancelQueries({ queryKey: recentKey, exact: true });
+      if (!active()) return;
+      let saved = response;
+      let outgoingAnswers = answers;
+      if (local.retryCheck) {
+        const latest = await activeResponses(schoolId, recentParams);
+        if (!active()) return;
+        qc.setQueryData(recentKey, latest);
+        saved = findActiveResponse(latest, teacherId, tab);
+        if (saved && saved.id === response?.id) outgoingAnswers = { ...saved.answers, ...local.values };
+      }
+
+      const { removedAnswer } = await persistSurvey({
+        api: surveysApi, schoolId, template: tab, answers: clean(outgoingAnswers), saved, send, active, remember,
       });
-      if (!send) setEditing(false);
-      message.success(send ? 'Спасибо! Анкета отправлена' : 'Черновик сохранён');
+      if (!active()) return;
+      if (removedAnswer) {
+        message.warning('Сохранённый в профиле ответ можно заменить, но нельзя очистить');
+        focusQuestion(removedAnswer, tab.key);
+        return;
+      }
+
+      dropSurveyDraft(tab.key);
+      message.success(send ? 'Анкета отправлена' : 'Черновик сохранён в профиле');
+      qc.invalidateQueries({ queryKey: ['schools', schoolId, 'survey-responses'] });
+      if (send) qc.invalidateQueries({ queryKey: ['schools', schoolId, 'analytics'] });
     } catch (e) {
-      message.error(e.message);
+      if (!active()) return;
+      updateSurveyDraft(tab.key, { retryCheck: true });
+      message.error(e?.message === 'Failed to fetch'
+        ? 'Связь с сервером прервалась. Ответы остались в этой вкладке.'
+        : e.message);
+    } finally {
+      if (active()) updateSurveyDraft(tab.key, { operation: null, sending: false });
     }
   };
 
@@ -100,123 +196,126 @@ export default function Surveys() {
     );
   }
 
-  if (list.isError || recent.isError || survey.isError || list.isPaused) {
-    return <div className="page"><Alert type="error" showIcon message="Не удалось загрузить анкеты"
-      action={<Button onClick={() => [list, recent, survey].filter((q) => q.isError || q.isPaused).forEach((q) => q.refetch())}>Повторить</Button>} /></div>;
-  }
-  if (list.isSuccess && !tab) {
-    return <div className="page"><Alert type="info" message="Сегодня нет доступных анкет" /></div>;
-  }
-
-  const loading = list.isPending || response === undefined || survey.isPending;
+  const dataError = [list, recent, survey].find((query) => query.isError && !query.data);
+  const loading = list.isPending || (tab && !usableRecent) || (tab && survey.isPending);
 
   return (
     <div className="page page--surveys">
       <PageHead title="Анкеты" sub="Доступные сегодня анкеты" />
       <div className="surveys-grid">
-      <div className="surveys-side">
+        <div className="surveys-side">
+          {list.isPending ? <Skeleton.Input active block style={{ height: 76, marginBottom: 12 }} /> : (
+            <div className="survey-tabs" role="group" aria-label="Период анкеты">
+              {tabs.map((t) => {
+                const draft = getSurveyDraft(t.key);
+                const hasLocal = Object.keys(draft.values).length > 0 || draft.consent !== undefined;
+                const [label, cls] = BADGE[t.response?.status === 'approved' ? 'approved' : hasLocal ? 'local' : t.response?.status ?? 'none'];
+                const on = t.key === tab?.key;
+                return (
+                  <button key={t.key} type="button" aria-pressed={on} className={`survey-tab${on ? ' survey-tab--on' : ''}`}
+                    onClick={() => setParams({ survey: t.code }, { replace: true })}>
+                    <span className="survey-tab-name">{TAB_NAMES[t.cadence]}</span>
+                    <span className="survey-tab-period">{t.period.label}</span>
+                    <span className={`tab-badge ${usableRecent ? cls : 'tab-badge--none'}`}>{usableRecent ? label : '…'}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
-      {list.isPending ? <Skeleton.Input active block style={{ height: 76, marginBottom: 12 }} /> : (
-        <div className="survey-tabs" role="tablist" aria-label="Анкета">
-          {tabs.map((t) => {
-            const [label, cls] = BADGE[t.response?.status ?? 'none'];
-            const on = t.code === tab?.code;
-            return (
-              <button key={t.code} type="button" role="tab" aria-selected={on} className={`survey-tab${on ? ' survey-tab--on' : ''}`} onClick={() => setCode(t.code)}>
-                <span className="survey-tab-name">{TAB_NAMES[t.cadence]}</span>
-                <span className="survey-tab-period">{t.period.label}</span>
-                <span className={`tab-badge ${recent.data ? cls : 'tab-badge--none'}`}>{recent.data ? label : '…'}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {!loading && (
-        <>
-          {response?.status === 'draft' && (
+          {!loading && response?.status === 'draft' && (
             <div className="survey-banner">
               <EditOutlined aria-hidden />
               <div>
-                <b>Черновик сохранён {dayjs(response.updated_at).format('D MMMM в HH:mm')}</b>
-                <div className="muted">Исправить и отправить черновик можно до конца сегодняшнего дня.</div>
+                <b>Черновик в профиле</b>
+                <div className="muted">Сохранён {dayjs(response.updated_at).format('D MMMM в HH:mm')}</div>
               </div>
             </div>
           )}
-          {approved && (
+          {!loading && approved && (
             <div className="survey-banner survey-banner--done">
               <CheckCircleOutlined aria-hidden />
               <div>
                 <b>Анкета отправлена {dayjs(response.approved_at).format('D MMMM в HH:mm')}</b>
-                <div>Следующая — {tab.cadence === 'daily' ? 'завтра' : tab.cadence === 'weekly' ? 'в следующую пятницу' : 'в последнюю пятницу следующего месяца'}. <Link to={`/history/${response.id}`}>Посмотреть ответы</Link></div>
+                <div><Link to={`/history/${response.id}`}>Посмотреть ответы</Link></div>
                 {response.text_analyses?.length > 0 && (
-                  <div className="survey-banner-tone">Тон вашего комментария: <ToneChip analyses={response.text_analyses} /></div>
+                  <div className="survey-banner-tone">Тон комментария <ToneChip analyses={response.text_analyses} /></div>
                 )}
               </div>
             </div>
           )}
-          <WithdrawalActions response={response} disabled={save.isPending} />
-        </>
-      )}
-      <Link to="/history" className="history-link history-link--side">
-        <span>Мои прошлые анкеты</span>
-        <span>История →</span>
-      </Link>
-      </div>
+          <Link to="/history" className="history-link mera-survey-history">История анкет</Link>
+        </div>
 
-      <div className="surveys-main">
-      {loading ? <Card><Skeleton active paragraph={{ rows: 10 }} /></Card> : (
-        <>
-
-          <Card styles={{ body: { padding: '4px 16px 16px' } }}>
-            <div className="survey-title">
-              <h2>{survey.data.title}</h2>
-              <span className="muted">~{survey.data.estimated_minutes} мин</span>
-            </div>
-            <SurveyForm
-              questions={questions}
-              answers={answers}
-              disabled={readOnly}
-              onChange={(id, v) => setAnswers((a) => ({ ...a, [id]: v }))}
-            />
-          </Card>
-
-          {!approved && (
+        <div className="surveys-main">
+          {dataError ? <Alert type="error" showIcon message="Не удалось загрузить анкету" description={dataError.error.message}
+            action={<Button size="small" onClick={() => dataError.refetch()}>Повторить</Button>} />
+          : loading ? <Card><Skeleton active paragraph={{ rows: 8 }} /></Card>
+          : !tab ? <Alert type="info" showIcon message="Сегодня нет доступных анкет" />
+          : (
             <>
-              <div className="consent-box">
-                <Checkbox checked={hasConsent} disabled={Boolean(response)} onChange={(e) => setConsent(e.target.checked)}>
-                  {response
-                    ? <>Согласие на обработку ответов {consentLabel(response)}.</>
-                    : <><b>Согласен на обработку ответов.</b> Участие добровольное. Руководство видит только числовые оценки, без вашего текста. Это не оценка работы и не диагноз.</>}
-                </Checkbox>
-              </div>
-              {response && !hasConsent && (
-                <Alert type="warning" showIcon message="Нельзя отправить анкету без согласия на обработку ответов." />
-              )}
-              {readOnly ? (
-                <div className="form-actions">
-                  <Button size="large" icon={<EditOutlined />} onClick={() => setEditing(true)}>Исправить</Button>
-                  <Button size="large" type="primary" disabled={!hasConsent} loading={save.isPending} onClick={() => submit(true)}>Отправить</Button>
+              <Card data-survey-key={tab.key} styles={{ body: { padding: '4px 16px 16px' } }}>
+                <div className="survey-title">
+                  <h2>{survey.data.title}</h2>
+                  <span className="muted">~{survey.data.estimated_minutes} мин</span>
                 </div>
-              ) : (
-                <div className="form-actions">
-                  <Button size="large" disabled={save.isPending} loading={save.isPending && !save.variables?.submit} onClick={() => submit(false)}>
-                    Сохранить черновик
-                  </Button>
-                  <Button size="large" type="primary" disabled={save.isPending || !hasConsent} loading={save.isPending && save.variables?.submit} onClick={() => submit(true)}>
-                    Отправить
-                  </Button>
-                </div>
+                {!approved && required.length > 0 && (
+                  <div className="mera-survey-progress">
+                    <div className="mera-survey-progress-copy">
+                      <span id="mera-survey-progress">Обязательные ответы <b>{answered} из {required.length}</b></span>
+                      {!readOnly && missing.length > 0 && (
+                        <Button type="link" size="small" disabled={pending} onClick={() => focusQuestion(missing[0].id, tab.key)}>К первому пропуску</Button>
+                      )}
+                    </div>
+                    <progress aria-labelledby="mera-survey-progress" value={answered} max={required.length} />
+                  </div>
+                )}
+                {unsynced && (
+                  <Alert type="info" showIcon message="Несохранённые правки остались в этой вкладке"
+                    action={<Button size="small" onClick={() => updateSurveyDraft(tab.key, { showingUnsynced: !local.showingUnsynced })}>
+                      {local.showingUnsynced ? 'Показать отправленные ответы' : 'Показать правки'}
+                    </Button>} />
+                )}
+                <SurveyForm key={tab.key} questions={questions} answers={approved && !local.showingUnsynced ? response.answers : answers}
+                  disabled={readOnly || pending} onChange={changeAnswer} />
+              </Card>
+
+              {response && <WithdrawalActions response={response} disabled={pending} />}
+              {!approved && (
+                <>
+                  <div className="consent-box">
+                    <Checkbox
+                      id="mera-survey-consent"
+                      checked={hasConsent}
+                      disabled={Boolean(response) || pending}
+                      onChange={(e) => updateSurveyDraft(tab.key, { consent: e.target.checked || undefined })}
+                    >
+                      {response
+                        ? <>Согласие на обработку ответов {consentLabel(response)}.</>
+                        : <><b>Согласен на обработку ответов.</b> Участие добровольное.</>}
+                    </Checkbox>
+                  </div>
+                  {response && !hasConsent && <Alert type="warning" message="Для отправки анкеты нужно согласие на обработку ответов." />}
+                  <div className="form-actions mera-survey-actions">
+                    {readOnly ? (
+                      <Button size="large" icon={<EditOutlined />} disabled={pending}
+                        onClick={() => updateSurveyDraft(tab.key, { editing: true })}>Исправить</Button>
+                    ) : (
+                      <Button size="large" disabled={pending || (!localChanges && !response)} loading={pending && !local.sending}
+                        onClick={() => submit(false)}>{missing.length ? 'Оставить в этой вкладке' : 'Сохранить черновик'}</Button>
+                    )}
+                    <Button size="large" type="primary" disabled={pending || !hasConsent} loading={pending && local.sending} onClick={() => submit(true)}>Отправить</Button>
+                  </div>
+                  <p className="mera-survey-storage">
+                    {localChanges || (!response && missing.length > 0)
+                      ? 'Правки остаются в этой вкладке при переходах внутри приложения. Обновление страницы, закрытие вкладки или выход из профиля очищают их.'
+                      : 'Полный черновик можно сохранить в профиле. После отправки ответы изменить нельзя.'}
+                  </p>
+                </>
               )}
-              <div className="muted" style={{ fontSize: 13, textAlign: 'center', marginTop: 8 }}>
-                Одна анкета за период. Отправленную изменить нельзя.
-              </div>
             </>
           )}
-        </>
-      )}
-
-      </div>
+        </div>
       </div>
     </div>
   );

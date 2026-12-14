@@ -34,13 +34,13 @@ export function StatusTag({ status }) {
 }
 
 export function Kpi({ label, value, unit, hint, tone, highlight = false }) {
-  const color = tone === 'fact' ? colors.factText : tone === 'plan' ? colors.planText : colors.text;
+  const color = tone === 'fact' ? 'var(--fact-text)' : tone === 'plan' ? colors.planText : 'var(--text)';
   return (
-    <Card size="small" style={{ height: '100%', ...(highlight ? { background: colors.factSoft, borderColor: '#F1D3B4' } : null) }}>
+    <Card size="small" style={{ height: '100%', ...(highlight ? { background: 'var(--fact-soft)', borderColor: 'var(--border)' } : null) }}>
       <div className="kpi-label">{label}</div>
       <div className="kpi-value" style={{ color }}>
         {value}
-        {unit && <span style={{ fontSize: 15, fontWeight: 400, color: colors.muted }}> {unit}</span>}
+        {unit && <span style={{ fontSize: 15, fontWeight: 400, color: 'var(--muted)' }}> {unit}</span>}
       </div>
       {hint && <div className="kpi-hint">{hint}</div>}
     </Card>

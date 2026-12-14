@@ -1,9 +1,10 @@
 import { App, Button } from 'antd';
 import { useWithdrawResponse } from '../api/queries';
 import { useSession } from '../session/SessionContext';
+import { dropSurveyDraft, surveyDraftKey } from '../surveys/drafts';
 
 export default function WithdrawalActions({ response, disabled = false }) {
-  const { school, teacherId } = useSession();
+  const { school, teacherId, user } = useSession();
   const { message, modal } = App.useApp();
   const withdraw = useWithdrawResponse(school?.id);
   if (!teacherId || response?.teacher_id !== teacherId || response.school_id !== school?.id) return null;
@@ -21,6 +22,7 @@ export default function WithdrawalActions({ response, disabled = false }) {
     onOk: async () => {
       try {
         await withdraw.mutateAsync({ id: response.id, action: revoke ? 'revoke-consent' : 'withdraw' });
+        dropSurveyDraft(surveyDraftKey(user.id, school.id, teacherId, response.survey_code, response.period_start, response.survey_version));
         message.success(revoke ? 'Согласие отозвано' : 'Анкета отозвана');
       } catch (e) {
         message.error(e.message);

@@ -23,11 +23,17 @@ export function ResponseStatus({ status }) {
   return <span className={`resp-status ${s.cls}`}>{s.label}</span>;
 }
 
-export function ScoreSquare({ value, title, size }) {
+function scaleColorIndex(value, min, max) {
+  if (min === max) return 0;
+  return Math.max(0, Math.min(4, Math.round((value - min) * 4 / (max - min))));
+}
+
+export function ScoreSquare({ value, title, size, min = 1, max = 5 }) {
   const style = size ? { width: size, height: size } : undefined;
   if (value == null) return <span className="score-sq score-sq--empty" style={style} title={title ? `${title}: нет ответа` : undefined}>—</span>;
+  const index = scaleColorIndex(value, min, max);
   return (
-    <span className="score-sq" title={title ? `${title}: ${value}` : undefined} style={{ ...style, background: colors.scale[value - 1], color: SCALE_FG[value - 1] }}>
+    <span className="score-sq" title={title ? `${title}: ${value}` : undefined} style={{ ...style, background: colors.scale[index], color: SCALE_FG[index] }}>
       {value}
     </span>
   );
@@ -36,51 +42,53 @@ export function ScoreSquare({ value, title, size }) {
 function ScaleQuestion({ q, value, disabled, onChange }) {
   const min = q.min ?? 1;
   const max = q.max ?? 5;
-  const values = Array.from({ length: max - min + 1 }, (_, i) => min + i);
+  const step = q.step ?? 1;
+  const id = questionId(q.id);
+  const values = Array.from({ length: Math.floor((max - min) / step) + 1 }, (_, i) => min + i * step);
   return (
-    <fieldset className="survey-q">
+    <fieldset className="survey-q" id={id} tabIndex={-1} disabled={disabled} aria-describedby={`${id}-scale`}>
       <legend>{q.title}{q.required && <span className="req" aria-hidden="true"> *</span>}</legend>
-      <div className="scale-btns" role="radiogroup" aria-label={q.title}>
-        {values.map((v, i) => {
+      <div className="mera-scale-guide" id={`${id}-scale`}>
+        {q.labels?.[min] || q.labels?.[max] ? (
+          <>
+            <span>{min}{q.labels?.[min] && ` — ${q.labels[min]}`}</span>
+            <span>{max}{q.labels?.[max] && ` — ${q.labels[max]}`}</span>
+          </>
+        ) : <span>От {min} до {max}{step > 1 && `, шаг ${step}`}. Чем больше число, тем выше ваша оценка.</span>}
+      </div>
+      <div className="scale-btns mera-scale-buttons">
+        {values.map((v) => {
           const on = value === v;
+          const index = scaleColorIndex(v, min, max);
           return (
-            <button
-              key={v}
-              type="button"
-              role="radio"
-              aria-checked={on}
-              disabled={disabled}
-              className={`scale-btn${on ? ' scale-btn--on' : ''}`}
-              style={on ? { background: colors.scale[i], color: SCALE_FG[i] } : undefined}
-              onClick={() => onChange(v)}
-            >
-              {v}
-            </button>
+            <label key={v} className="mera-scale-option">
+              <input
+                type="radio"
+                name={id}
+                value={v}
+                checked={on}
+                aria-label={q.labels?.[v] ? `${v} — ${q.labels[v]}` : undefined}
+                onChange={() => onChange(v)}
+              />
+              <span className={`scale-btn${on ? ' scale-btn--on' : ''}`} style={on ? { background: colors.scale[index], color: SCALE_FG[index] } : undefined}>{v}</span>
+            </label>
           );
         })}
       </div>
-      {(q.labels?.[min] || q.labels?.[max]) && (
-        <div className="scale-labels">
-          <span>{q.labels?.[min] && `${min} — ${q.labels[min]}`}</span>
-          <span>{q.labels?.[max] && `${max} — ${q.labels[max]}`}</span>
-        </div>
-      )}
     </fieldset>
   );
 }
 
 function ChoiceQuestion({ q, value, disabled, onChange }) {
   return (
-    <fieldset className="survey-q">
+    <fieldset className="survey-q" id={questionId(q.id)} tabIndex={-1} disabled={disabled}>
       <legend>{q.title}{q.required && <span className="req" aria-hidden="true"> *</span>}</legend>
-      <div className="chips" role="radiogroup" aria-label={q.title}>
+      <div className="chips" role="group" aria-label={q.title}>
         {q.options.map((o) => (
           <button
             key={o.value}
             type="button"
-            role="radio"
-            aria-checked={value === o.value}
-            disabled={disabled}
+            aria-pressed={value === o.value}
             className={`chip${value === o.value ? ' chip--on' : ''}`}
             onClick={() => onChange(value === o.value && !q.required ? undefined : o.value)}
           >
@@ -93,9 +101,9 @@ function ChoiceQuestion({ q, value, disabled, onChange }) {
 }
 
 function TextQuestion({ q, value, disabled, onChange }) {
-  const id = `q-${q.id}`;
+  const id = `${questionId(q.id)}-text`;
   return (
-    <div className="survey-q">
+    <div className="survey-q" id={questionId(q.id)} tabIndex={-1}>
       <label htmlFor={id} className="survey-label">{q.title}{q.required && <span className="req" aria-hidden="true"> *</span>}</label>
       <Input.TextArea
         id={id}
@@ -107,7 +115,7 @@ function TextQuestion({ q, value, disabled, onChange }) {
         onChange={(e) => onChange(e.target.value)}
         placeholder="Несколько слов своими словами"
       />
-      <div className="muted" style={{ fontSize: 13, marginTop: 6 }}>Текст видите только вы.</div>
+      <div className="mera-field-hint">Текст не отображается в интерфейсе руководителя.</div>
     </div>
   );
 }
@@ -122,11 +130,18 @@ export function SurveyForm({ questions, answers, disabled, onChange }) {
 }
 
 export const isAnswered = (v) => v !== undefined && v !== null && String(v).trim() !== '';
+export const questionId = (code) => `survey-question-${code}`;
+
+export function isQuestionAnswered(question, value) {
+  return isAnswered(value) && (question.type !== 'long_text' || String(value).trim().length >= (question.min_length ?? 1));
+}
 
 export function periodLabel(r) {
   if (r.cadence === 'daily') return dayjs(r.assessment_date).format('D MMM YYYY');
   if (r.cadence === 'monthly') return dayjs(r.period_start).format('MMMM YYYY');
-  return `${dayjs(r.period_start).format('D MMM')} – ${dayjs(r.period_end).format('D MMM YYYY')}`;
+  const start = dayjs(r.period_start);
+  const end = dayjs(r.period_end);
+  return `${start.format(start.year() === end.year() ? 'D MMM' : 'D MMM YYYY')} – ${end.format('D MMM YYYY')}`;
 }
 
 export const TONES = {

@@ -9,8 +9,10 @@ import Forbidden from './pages/Forbidden';
 import NotFound from './pages/NotFound';
 
 const Landing = lazy(() => import('./pages/Landing'));
+const Profile = lazy(() => import('./pages/Profile'));
 const PendingAccess = lazy(() => import('./pages/PendingAccess'));
 const pages = {
+  overview: lazy(() => import('./pages/Overview')),
   'my-workload': lazy(() => import('./pages/MyWorkload')),
   'my-surveys': lazy(() => import('./pages/Surveys')),
   history: lazy(() => import('./pages/History')),
@@ -54,7 +56,7 @@ export default function App() {
           <Route path="/" element={<Landing />} />
           <Route path="/login" element={<Landing tab="login" />} />
           <Route path="/register" element={<Landing tab="register" />} />
-          <Route path="*" element={<Navigate to="/login" replace state={{ from: location.pathname }} />} />
+          <Route path="*" element={<Navigate to="/login" replace state={{ from: location.pathname + location.search }} />} />
         </Routes>
       </Suspense>
     );
@@ -71,6 +73,7 @@ export default function App() {
         <Route key={p} path={p} element={<Navigate to={from && from !== '/' ? from : home} replace />} />
       ))}
       <Route element={<AppLayout />}>
+        <Route path="profile" element={<Suspense fallback={<PageSkeleton narrow />}><Profile /></Suspense>} />
         <Route index element={<Navigate to={home} replace />} />
         {sections.map((s) => {
           const Page = pages[s.key];

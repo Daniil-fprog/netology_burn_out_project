@@ -1,0 +1,114 @@
+.overview { max-width: 1440px; }
+.overview .page-head .sub::first-letter, .recent-log b:first-child::first-letter { text-transform: uppercase; }
+.overview-grid { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(285px, 1fr); gap: 20px; }
+.overview-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: clamp(18px, 2vw, 30px);
+  min-width: 0;
+  font-size: 15px;
+}
+.overview > .overview-panel { margin-top: 20px; }
+.overview-head, .week-browse, .week-caption, .staff-teacher {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.overview-head { margin-bottom: 22px; }
+.overview-head h2 { font-size: 21px; margin: 0; letter-spacing: -.03em; }
+.overview-head > span, .week-browse { font-size: 14px; color: var(--muted); }
+.week-browse { flex-wrap: nowrap; gap: 0; margin: -4px -8px -4px 0; }
+.week-metrics { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 8px; margin-bottom: 24px; }
+.week-metrics > div { font-size: 14px; color: var(--muted); }
+.week-metrics strong { display: block; color: var(--text); font-weight: 600; font-size: clamp(20px, 1.9vw, 30px); letter-spacing: -.04em; }
+.week-metrics > div:first-child strong { color: var(--primary); }
+.week-panel { display: flex; flex-direction: column; }
+.overview-plot { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 6px; flex: 1; }
+.overview-plot button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  border: 0;
+  padding: 0 0 6px;
+  cursor: pointer;
+  border-radius: 9px;
+  font: inherit;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  background: transparent;
+  color: var(--muted);
+}
+.overview-plot button:disabled { opacity: .6; cursor: default; }
+.overview-plot button:not(:disabled):hover { background: var(--soft); }
+.overview-plot .is-today { color: var(--primary); font-weight: 700; }
+.overview-column {
+  flex: 1;
+  min-height: 142px;
+  display: flex;
+  flex-direction: column;
+  justify-content: end;
+  width: min(70%, 52px);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg);
+  height: 100%;
+}
+.overview-column i { background: #f6c597; }
+.overview-column i:last-child { background: #d97c28; }
+.week-caption { justify-content: start; margin-top: 18px; font-size: 13px; gap: 8px 16px; color: var(--muted); }
+.week-caption > span::before { content: ''; background: #d97c28; display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; }
+.week-caption > span + span::before { background: #f6c597; }
+.week-caption a { margin-left: auto; font-size: 15px; }
+.overview a { font-weight: 500; }
+.overview a .anticon { font-size: .9em; }
+.today-panel { background: var(--soft); border-color: transparent; display: flex; flex-direction: column; }
+.today-action { flex: 1; display: grid; grid-template-columns: 40px 1fr; align-content: center; gap: 16px 14px; padding: 18px 0; }
+.today-action + .today-action { border-top: 1px solid color-mix(in srgb, var(--primary) 25%, transparent); padding-top: 24px; }
+.today-action > .anticon { background: var(--surface); color: var(--primary); height: 40px; font-size: 21px; justify-content: center; border-radius: 50%; }
+.today-action h3 { margin: 0; font-size: 17px; font-weight: 600; }
+.today-action div span { color: var(--muted); font-size: 14px; }
+.today-action a { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; background: var(--surface); padding: 12px 16px; border-radius: 10px; }
+.today-action:first-of-type a, .today-panel .overview-head + .today-action a { background: #176e60; color: white; }
+.today-action a:hover { box-shadow: 0 2px 8px #0a423620; }
+.recent-log, .staff-teacher { padding: 15px 0; border-top: 1px solid var(--border); font-size: 15px; }
+.recent-log { display: grid; grid-template-columns: 1.2fr 1fr .9fr 1fr auto; gap: 12px; color: var(--text); align-items: center; }
+.recent-log b, .staff-teacher b { font-weight: 500; }
+.recent-log b:last-of-type { text-align: right; font-variant-numeric: tabular-nums; }
+.recent-log > span, .staff-teacher span { color: var(--muted); font-weight: 400; }
+.recent-log:last-child, .staff-teacher:last-child { padding-bottom: 0; }
+.staff-links { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px,100%), 1fr)); gap: 16px; }
+.staff-links a { display: grid; grid-template-columns: 1fr auto; gap: 12px; color: var(--primary); align-items: center; }
+.staff-links a:hover { border-color: var(--primary); }
+.staff-links a > .anticon:first-child { font-size: 26px; justify-self: start; }
+.staff-links a > .anticon:last-child { grid-column: 2; grid-row: 1; }
+.staff-links a > span:nth-child(2) { color: var(--text); }
+.staff-links a > strong { font-size: 24px; }
+@media (max-width: 1100px) {
+  .overview-grid { grid-template-columns: 1fr; }
+  .today-panel { grid-row: 1; display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+  .today-panel .overview-head { grid-column: 1/-1; margin: 0; }
+  .today-panel .today-action { padding: 0; border: 0; }
+}
+@media (max-width: 640px) {
+  .overview-grid, .today-panel { gap: 12px; }
+  .overview-head { margin-bottom: 16px; }
+  .overview-head h2 { font-size: 18px; }
+  .today-panel { grid-template-columns: 1fr; }
+  .today-action { grid-template-columns: 1fr auto; align-items: center; gap: 6px; }
+  .today-action > .anticon { display: none; }
+  .today-action a { grid-column: 2; font-size: 13px; padding: 10px; max-width: 115px; gap: 6px; line-height: 1.35; }
+  .today-action h3 { font-size: 15px; }
+  .today-action div span { font-size: 12px; }
+  .week-metrics > div { font-size: 12px; }
+  .week-metrics strong { margin-top: 6px; font-size: 16px; line-height: 1.25; }
+  .overview-column { min-height: 100px; height: 100px; flex: none; }
+  .week-caption a { margin: 0; }
+  .recent-log { grid-template-columns: 1fr auto auto; gap: 4px 8px; font-size: 14px; }
+  .recent-log > span:first-of-type { display: none; }
+  .recent-log > span:nth-of-type(2) { grid-column: 1; grid-row: 2; font-size: 13px; }
+}

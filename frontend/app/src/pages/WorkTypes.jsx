@@ -1,16 +1,13 @@
-import { useMemo, useState } from 'react';
-import {
-  App, Button, Card, Form, Input, InputNumber, Modal, Segmented, Select, Switch, Table, Tag,
-} from 'antd';
+import { useState } from 'react';
+import { App, Button, Form, Input, InputNumber, Modal, Segmented, Select, Switch } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import { useSession } from '../session/SessionContext';
 import { useWorkTypeMutations, useWorkTypes } from '../api/queries';
 import { PageHead } from '../components/common';
 import SearchInput from '../components/SearchInput';
-import { TableSkeleton } from '../components/Skeletons';
-import { colors } from '../theme';
+import { DirectoryResults } from './DirectoryPrimitives';
+import { matchesDirectorySearch } from './directoryData';
 
-const EDITORS = ['system_admin'];
 const GROUP_LABELS = {
   teaching: 'Учебная работа',
   teaching_support: 'Подготовка и проверка',
@@ -20,56 +17,47 @@ const GROUP_LABELS = {
   professional_development: 'Совещания и методика',
   other: 'Прочее',
 };
-const fmtW = (v) => Number(v).toFixed(2).replace('.', ',');
+const getGroupLabel = (value) => GROUP_LABELS[value] ?? value;
+const weightFormat = new Intl.NumberFormat('ru', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 
-function WeightChip({ value, max }) {
-  const i = max > 0 ? Math.min(4, Math.floor((Number(value) / max) * 4.999)) : 0;
-  return (
-    <span className="weight-chip" style={{ background: Number(value) ? colors.scale[i] : '#EEF1F0', color: i >= 3 ? '#fff' : colors.text }}>
-      {fmtW(value)}
-    </span>
-  );
-}
-
-function WorkTypeModal({ open, initial, onClose, onSave, saving }) {
+function WorkTypeModal({ initial, groups, onClose, onSave, saving }) {
   const [form] = Form.useForm();
-  const isNew = !initial?.id;
+  const isNew = !initial.id;
+
   return (
     <Modal
-      open={open}
-      title={isNew ? 'Новая категория' : `Изменить: ${initial.name}`}
+      open
+      title={isNew ? 'Новый вид работы' : 'Изменить вид работы'}
       okText="Сохранить"
       cancelText="Отмена"
       confirmLoading={saving}
-      onCancel={onClose}
-      destroyOnHidden
-      afterOpenChange={(o) => o && form.setFieldsValue(initial ?? { complexity_weight: 0, requires_comment: false })}
-      onOk={async () => onSave(await form.validateFields())}
+      onCancel={() => { if (!saving) onClose(); }}
+      onOk={() => form.submit()}
     >
-      <Form form={form} layout="vertical" requiredMark={false} preserve={false}>
+      <Form form={form} layout="vertical" requiredMark={false} initialValues={isNew ? { complexity_weight: 0, requires_comment: false } : { ...initial, complexity_weight: Number(initial.complexity_weight) }} onFinish={onSave} disabled={saving}>
         <Form.Item
           name="code"
           label="Код"
-          extra="Латиница в нижнем регистре, цифры, «_» и «-». После создания не меняется."
-          rules={[{ required: true, message: 'Укажите код' }, { pattern: /^[a-z0-9_-]+$/, message: 'Только a–z, 0–9, «_» и «-»' }]}
+          extra={isNew ? 'Латиница в нижнем регистре, цифры, «_» и «-».' : undefined}
+          rules={[{ required: true, message: 'Укажите код' }, { pattern: /^[a-z0-9_-]+$/, message: 'Допустимы a–z, 0–9, «_» и «-»' }]}
         >
-          <Input disabled={!isNew} maxLength={80} placeholder="например, olympiad_prep" />
+          <Input disabled={!isNew} maxLength={80} />
         </Form.Item>
         <Form.Item name="name" label="Название" rules={[{ required: true, whitespace: true, message: 'Укажите название' }]}>
           <Input maxLength={255} />
         </Form.Item>
         <Form.Item name="category_group" label="Группа" rules={[{ required: true, message: 'Выберите группу' }]}>
-          <Select options={Object.entries(GROUP_LABELS).map(([value, label]) => ({ value, label }))} />
+          <Select options={groups} />
         </Form.Item>
         <Form.Item
           name="complexity_weight"
           label="Вес сложности"
-          extra="От 0 до 1. Сумма весов активных категорий должна быть 1."
+          extra="Значение от 0 до 1."
           rules={[{ required: true, message: 'Укажите вес' }]}
         >
-          <InputNumber min={0} max={1} step={0.01} precision={2} decimalSeparator="," style={{ width: 140 }} />
+          <InputNumber min={0} max={1} step={0.01} precision={4} decimalSeparator="," style={{ width: 140 }} />
         </Form.Item>
-        <Form.Item name="requires_comment" label="Комментарий при вводе обязателен" valuePropName="checked">
+        <Form.Item name="requires_comment" label="Обязательный комментарий" valuePropName="checked">
           <Switch />
         </Form.Item>
         <Form.Item name="description" label="Описание">
@@ -81,117 +69,115 @@ function WorkTypeModal({ open, initial, onClose, onSave, saving }) {
 }
 
 export default function WorkTypes() {
-  const { role } = useSession();
+  const { role, roles } = useSession();
   const { message, modal } = App.useApp();
-  const canEdit = EDITORS.includes(role);
+  const canEdit = role === 'system_admin' || roles?.includes('system_admin');
   const [status, setStatus] = useState('active');
   const [search, setSearch] = useState('');
+  const [group, setGroup] = useState();
+  const [page, setPage] = useState(1);
   const [editing, setEditing] = useState(null);
   const all = useWorkTypes({ includeArchived: true });
   const { save, archive, restore } = useWorkTypeMutations();
+  const entries = all.data ?? [];
+  const active = entries.filter((entry) => entry.is_active);
+  const weightSum = active.reduce((sum, entry) => sum + Number(entry.complexity_weight), 0);
+  const groups = Array.from(new Set(entries.map((entry) => entry.category_group))).sort((a, b) => getGroupLabel(a).localeCompare(getGroupLabel(b), 'ru'));
+  const editorGroups = Array.from(new Set([...Object.keys(GROUP_LABELS), ...groups])).map((value) => ({ value, label: getGroupLabel(value) }));
+  const rows = entries.filter((entry) => (
+    entry.is_active === (status === 'active') && (!group || entry.category_group === group) &&
+    matchesDirectorySearch(search, entry.name, entry.code, entry.description, getGroupLabel(entry.category_group))
+  ));
 
-  const active = useMemo(() => (all.data ?? []).filter((w) => w.is_active), [all.data]);
-  const weightSum = active.reduce((s, w) => s + Number(w.complexity_weight), 0);
-  const maxWeight = Math.max(0, ...active.map((w) => Number(w.complexity_weight)));
-  const sumOk = Math.abs(weightSum - 1) < 0.005;
-
-  const rows = useMemo(() => {
-    const q = search.toLowerCase();
-    return (all.data ?? [])
-      .filter((w) => (status === 'active' ? w.is_active : !w.is_active))
-      .filter((w) => !q || w.name.toLowerCase().includes(q) || w.code.includes(q));
-  }, [all.data, status, search]);
-
-  const onSave = async (values) => {
+  const onSave = async ({ code, name, description, ...rest }) => {
+    const body = { ...rest, name: name.trim(), description: description?.trim() || null };
     try {
-      const { code, ...rest } = values;
-      await save.mutateAsync(editing.id ? { id: editing.id, body: rest } : { body: values });
-      message.success('Сохранено');
+      await save.mutateAsync(editing.id ? { id: editing.id, body } : { body: { ...body, code } });
+      message.success('Вид работы сохранён');
       setEditing(null);
-    } catch (e) {
-      message.error(e.message);
+    } catch (error) {
+      message.error(error.message);
     }
   };
 
-  const onArchive = (w) => modal.confirm({
-    title: `Перенести «${w.name}» в архив?`,
-    content: 'Категория пропадёт из выбора при вводе. Уже внесённые данные сохранятся.',
+  const onArchive = (entry) => modal.confirm({
+    title: `Перенести «${entry.name}» в архив?`,
+    content: 'Этот вид работы исчезнет из выбора при новом вводе. Сделанные записи сохранятся.',
     okText: 'В архив',
     cancelText: 'Отмена',
-    onOk: () => archive.mutateAsync(w.id).then(() => message.success('Перенесено в архив'), (e) => message.error(e.message)),
+    onOk: async () => {
+      try {
+        await archive.mutateAsync(entry.id);
+        message.success('Вид работы перенесён в архив');
+      } catch (error) {
+        message.error(error.message);
+        throw error;
+      }
+    },
   });
 
-  const columns = [
-    { title: 'Код', dataIndex: 'code', render: (v) => <code className="code">{v}</code> },
-    { title: 'Название', dataIndex: 'name', render: (v) => <span style={{ fontWeight: 500 }}>{v}</span> },
-    { title: 'Группа', dataIndex: 'category_group', render: (v) => <span className="muted">{GROUP_LABELS[v] ?? v}</span> },
-    { title: 'Вес сложности', dataIndex: 'complexity_weight', align: 'right', render: (v) => <WeightChip value={v} max={maxWeight} /> },
-    { title: 'Комментарий', dataIndex: 'requires_comment', render: (v) => (v ? <Tag bordered={false}>обязателен</Tag> : <span className="muted">нет</span>) },
-    ...(canEdit ? [{
-      title: <span className="sr-only">Действия</span>,
-      key: 'actions',
-      align: 'right',
-      render: (_, w) => (
-        <div style={{ display: 'flex', gap: 4, justifyContent: 'flex-end' }}>
-          <Button size="small" onClick={() => setEditing(w)}>Изменить</Button>
-          {w.is_active
-            ? <Button size="small" color="red" variant="solid" onClick={() => onArchive(w)}>В архив</Button>
-            : <Button size="small" color="green" variant="solid" onClick={() => restore.mutateAsync(w.id).catch((e) => message.error(e.message))}>Вернуть</Button>}
-        </div>
-      ),
-    }] : []),
-  ];
+  const onRestore = async (entry) => {
+    try {
+      await restore.mutateAsync(entry.id);
+      message.success('Вид работы возвращён из архива');
+    } catch (error) {
+      message.error(error.message);
+    }
+  };
 
+  const filtersActive = search || group;
   return (
-    <div className="page">
-      <PageHead
-        title="Виды работ"
-        sub="Справочник категорий работ. Учитель выбирает из него, когда вносит нагрузку за день."
-        extra={canEdit && <Button type="primary" icon={<PlusOutlined />} onClick={() => setEditing({})}>Новая категория</Button>}
-      />
-
-      <div className={`info-banner${sumOk ? '' : ' info-banner--warn'}`}>
-        <p>
-          <strong>Вес сложности — доля категории в общей сложности работы.</strong>
-        </p>
-        <p>
-          Сумма весов активных категорий: <b className="num">{fmtW(weightSum)}</b>
-          {sumOk ? ' — сходится.' : ' — должна быть 1,00, поправьте веса.'}
-        </p>
-      </div>
-
-      <Card>
-        <div className="filter-bar" style={{ marginBottom: 12 }}>
-          <SearchInput value={search} onSearch={setSearch} placeholder="Поиск по названию или коду" style={{ width: 280, maxWidth: '100%' }} />
-          <Segmented
-            aria-label="Статус"
-            value={status}
-            onChange={setStatus}
-            options={[{ value: 'active', label: 'Активные' }, { value: 'archived', label: 'Архив' }]}
-          />
-          {!canEdit && <span className="muted" style={{ fontSize: 13 }}>Изменять справочник может только администратор</span>}
+    <div className="page directory-page">
+      <PageHead title="Виды работ" extra={canEdit && <Button type="primary" icon={<PlusOutlined />} onClick={() => setEditing({})}>Добавить вид работы</Button>} />
+      <section className="directory-panel" aria-label="Справочник видов работ">
+        <div className="directory-toolbar">
+          <SearchInput className="directory-search" aria-label="Поиск видов работ" value={search} onSearch={(value) => { setSearch(value); setPage(1); }} placeholder="Название или код" />
+          <Select aria-label="Группа видов работ" allowClear placeholder="Все группы" value={group} onChange={(value) => { setGroup(value); setPage(1); }} options={groups.map((value) => ({ value, label: getGroupLabel(value) }))} />
+          <Segmented aria-label="Статус вида работы" value={status} onChange={(value) => { setStatus(value); setPage(1); }} options={[
+            { value: 'active', label: 'Активные' }, { value: 'archived', label: 'Архив' },
+          ]} />
         </div>
-        {all.isPending ? <TableSkeleton rows={9} /> : (
-          <Table
-            rowKey="id"
-            dataSource={rows}
-            columns={columns}
-            pagination={false}
-            scroll={{ x: 720 }}
-            size="middle"
-            locale={{ emptyText: search ? 'Ничего не найдено' : 'Пусто' }}
-          />
+        {canEdit && active.length > 0 && (
+          <div className={`info-banner${Math.abs(weightSum - 1) >= 0.005 ? ' info-banner--warn' : ''}`}>
+            <strong>Вес сложности — доля категории в общей сложности работы.</strong>
+            <span>Сумма весов активных видов работы {weightFormat.format(weightSum)}. Ориентир 1,00.</span>
+          </div>
         )}
-        <div className="muted" style={{ fontSize: 13, marginTop: 10 }}>Категорию, которая уже есть в данных, нельзя удалить — только перенести в архив.</div>
-      </Card>
-
-      <WorkTypeModal
-        open={editing !== null}
-        initial={editing}
-        saving={save.isPending}
-        onClose={() => setEditing(null)}
-        onSave={onSave}
-      />
+        <DirectoryResults
+          items={rows}
+          page={page}
+          onPageChange={setPage}
+          loading={all.isPending}
+          error={all.isError ? 'Не удалось загрузить справочник.' : null}
+          retry={all.refetch}
+          empty={filtersActive ? 'По этим фильтрам видов работ нет' : status === 'archived' ? 'В архиве пока нет видов работ' : 'Активных видов работ пока нет'}
+          label="Виды работ"
+          renderItem={(entry) => (
+            <article key={entry.id} className="directory-entry" role="listitem">
+              <div className="directory-entry-main">
+                <h2 className="directory-entry-title">{entry.name}</h2>
+                <div className="directory-entry-meta">{getGroupLabel(entry.category_group)} / {entry.code}</div>
+                {entry.description && <p className="directory-helper">{entry.description}</p>}
+                {(entry.requires_comment || canEdit) && (
+                  <div className="directory-tags">
+                    {entry.requires_comment && <span className="directory-tag">Нужен комментарий</span>}
+                    {canEdit && <span className="directory-tag">Вес {weightFormat.format(entry.complexity_weight)}</span>}
+                  </div>
+                )}
+              </div>
+              {canEdit && (
+                <div className="directory-actions">
+                  <Button size="small" onClick={() => setEditing(entry)}>Изменить</Button>
+                  {entry.is_active
+                    ? <Button size="small" color="red" variant="solid" disabled={archive.isPending} onClick={() => onArchive(entry)}>В архив</Button>
+                    : <Button size="small" color="green" variant="solid" loading={restore.isPending && restore.variables === entry.id} disabled={restore.isPending} onClick={() => onRestore(entry)}>Вернуть</Button>}
+                </div>
+              )}
+            </article>
+          )}
+        />
+      </section>
+      {canEdit && editing && <WorkTypeModal initial={editing} groups={editorGroups} saving={save.isPending} onClose={() => setEditing(null)} onSave={onSave} />}
     </div>
   );
 }

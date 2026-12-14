@@ -195,7 +195,7 @@ export function useDeactivateResponse(schoolId) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id) => surveysApi.setStatus(schoolId, id, 'deactivated'),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['schools', schoolId, 'survey-responses'] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['schools', schoolId] }),
   });
 }
 

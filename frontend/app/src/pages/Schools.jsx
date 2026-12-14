@@ -1,19 +1,19 @@
 import dayjs from 'dayjs';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import {
-  Alert, App, AutoComplete, Checkbox, DatePicker, Button, Card, Drawer, Empty, Grid, Form, Input, Modal, Select, Skeleton, Tag,
-} from 'antd';
-import { PlusOutlined } from '@ant-design/icons';
+import { Alert, App, AutoComplete, Checkbox, DatePicker, Button, Drawer, Empty, Form, Input, Modal, Select } from 'antd';
+import { PlusOutlined, UploadOutlined } from '@ant-design/icons';
 import { useSession } from '../session/SessionContext';
-import {
-  useAllTeachers, useSchoolAdmin, useSchools, useTeachers, useUsers,
-} from '../api/queries';
+import { useSchoolAdmin, useSchools, useUsers } from '../api/queries';
 import { PageHead } from '../components/common';
-import ServerTable from '../components/ServerTable';
+import SearchInput from '../components/SearchInput';
+import { DirectoryResults } from './DirectoryPrimitives';
+import { matchesDirectorySearch, teacherSaveError, useTeacherDirectory } from './directoryData';
+import TeacherCsvImport from './TeacherCsvImport';
 
 function TransferTeacher({ teacher }) {
   const { school, schools, setSchoolId } = useSession();
+  const navigate = useNavigate();
   const { message } = App.useApp();
   const { transfer } = useSchoolAdmin();
   const [open, setOpen] = useState(false);
@@ -27,6 +27,7 @@ function TransferTeacher({ teacher }) {
       });
       setOpen(false);
       setSchoolId(result.school_id);
+      navigate('/schools', { replace: true });
       message.success('Педагог переведён. История сохранена в прежней школе.');
     } catch (e) {
       message.error(e.message);
@@ -118,122 +119,86 @@ function TeacherPeriod({ teacher }) {
   );
 }
 
-function TeacherCard({ teacher, canAnalytics, userName }) {
-  const { role } = useSession();
-  const navigate = useNavigate();
-  return (
-    <Card className="side-card" aria-label="Карточка педагога">
-      <code className="code">{teacher.external_id}</code>
-      <h2 className="side-card-title">{teacher.full_name ?? teacher.external_id}</h2>
-      <div className="muted" style={{ fontSize: 14 }}>{teacher.subject}</div>
-      <div className="side-card-note">
-        Учётная запись: {teacher.user_id ? <b>{userName ?? 'связана'}</b> : 'не связана'}.
-        {teacher.ended_on && <div>Архив · последний день работы {dayjs(teacher.ended_on).format('DD.MM.YYYY')}</div>}
-        {teacher.archive_reason && <div>Причина · {teacher.archive_reason}</div>}
-        {teacher.previous_periods?.map((period) => (
-          <div key={period.start}>{dayjs(period.start).format('DD.MM.YYYY')} — {dayjs(period.end).format('DD.MM.YYYY')}
-            {period.archive_reason && ` · ${period.archive_reason}`}</div>
-        ))}
-        {teacher.is_active && teacher.started_on && <div>Работает с {dayjs(teacher.started_on).format('DD.MM.YYYY')}</div>}
-        {!teacher.is_active && !teacher.ended_on && <> Профиль деактивирован.</>}
-      </div>
-      {canAnalytics && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 12 }}>
-          {role === 'system_admin' && teacher.is_active && teacher.user_id != null && <TransferTeacher teacher={teacher} />}
-          <Button onClick={() => navigate(`/analytics/teachers/${teacher.id}`)}>Аналитика</Button>
-          {role === 'system_admin' && (teacher.is_active || teacher.ended_on) && <TeacherPeriod teacher={teacher} />}
-        </div>
-      )}
-    </Card>
-  );
-}
-
-export function AddTeacherModal({ open, schoolId, subjects, users, initialUserId, onClose, onDone }) {
+function AddTeacherModal({ school, subjects, userOptions, onClose }) {
   const [form] = Form.useForm();
   const { message } = App.useApp();
   const { createTeacher } = useSchoolAdmin();
+  const submit = async ({ full_name, external_id, subject, user_id }) => {
+    try {
+      await createTeacher.mutateAsync({
+        schoolId: school.id,
+        body: { full_name: full_name?.trim() || null, external_id: external_id.trim(), subject: subject.trim(), user_id: user_id ?? null },
+      });
+      message.success('Педагог добавлен');
+      onClose();
+    } catch (error) {
+      message.error(teacherSaveError(error));
+    }
+  };
+
   return (
     <Modal
-      open={open}
+      open
       title="Новый педагог"
-      okText="Добавить"
+      okText="Добавить педагога"
       cancelText="Отмена"
       confirmLoading={createTeacher.isPending}
-      onCancel={onClose}
-      destroyOnHidden
-      afterOpenChange={(o) => o && initialUserId && form.setFieldsValue({ user_id: initialUserId, full_name: users.find((u) => u.id === initialUserId)?.name })}
-      onOk={async () => {
-        const v = await form.validateFields();
-        try {
-          const t = await createTeacher.mutateAsync({
-            schoolId,
-            body: { ...v, full_name: v.full_name?.trim() || null, external_id: v.external_id.trim(), subject: v.subject.trim(), user_id: v.user_id ?? null },
-          });
-          message.success('Педагог добавлен');
-          onDone?.(t);
-          onClose();
-        } catch (e) {
-          message.error(e.message);
-        }
-      }}
+      onCancel={() => { if (!createTeacher.isPending) onClose(); }}
+      onOk={() => form.submit()}
     >
-      <Form form={form} layout="vertical" requiredMark={false} preserve={false}>
+      <p>Школа <strong>{school.name}</strong></p>
+      <Form form={form} layout="vertical" requiredMark={false} onFinish={submit} disabled={createTeacher.isPending}>
         <Form.Item name="full_name" label="ФИО">
-          <Input maxLength={255} placeholder="Фамилия Имя Отчество" />
+          <Input maxLength={255} />
         </Form.Item>
         <Form.Item name="external_id" label="Код в школе" rules={[{ required: true, whitespace: true, message: 'Укажите код' }]}>
           <Input maxLength={80} placeholder="например, t-007" />
         </Form.Item>
         <Form.Item name="subject" label="Предмет" rules={[{ required: true, whitespace: true, message: 'Укажите предмет' }]}>
           <AutoComplete
-            placeholder="Выберите или введите"
-            options={subjects.map((x) => ({ value: x }))}
-            filterOption={(input, o) => o.value.toLowerCase().includes(input.toLowerCase())}
-          />
+            options={subjects.map((value) => ({ value }))}
+            filterOption={(input, option) => matchesDirectorySearch(input, option.value)}
+          >
+            <Input maxLength={150} />
+          </AutoComplete>
         </Form.Item>
         <Form.Item name="user_id" label="Учётная запись" extra="Учётную запись нельзя заменить. Для смены школы используйте перевод в карточке педагога.">
-          <Select
-            allowClear
-            showSearch
-            optionFilterProp="label"
-            placeholder="Не связывать"
-            options={users.map((u) => ({ value: u.id, label: `${u.name} · ${u.login}` }))}
-          />
+          <Select allowClear showSearch optionFilterProp="label" placeholder="Без привязки" options={userOptions} />
         </Form.Item>
       </Form>
     </Modal>
   );
 }
 
-function AddSchoolModal({ open, onClose }) {
+function AddSchoolModal({ onClose }) {
   const [form] = Form.useForm();
   const { message } = App.useApp();
   const { createSchool } = useSchoolAdmin();
+  const submit = async ({ name, external_code }) => {
+    try {
+      await createSchool.mutateAsync({ name: name.trim(), external_code: external_code?.trim() || null });
+      message.success('Школа создана');
+      onClose();
+    } catch (error) {
+      message.error(error.message);
+    }
+  };
+
   return (
     <Modal
-      open={open}
+      open
       title="Новая школа"
-      okText="Создать"
+      okText="Создать школу"
       cancelText="Отмена"
       confirmLoading={createSchool.isPending}
-      onCancel={onClose}
-      destroyOnHidden
-      onOk={async () => {
-        const v = await form.validateFields();
-        try {
-          await createSchool.mutateAsync({ name: v.name.trim(), external_code: v.external_code?.trim() || null });
-          message.success('Школа создана');
-          onClose();
-        } catch (e) {
-          message.error(e.message);
-        }
-      }}
+      onCancel={() => { if (!createSchool.isPending) onClose(); }}
+      onOk={() => form.submit()}
     >
-      <Form form={form} layout="vertical" requiredMark={false} preserve={false}>
+      <Form form={form} layout="vertical" requiredMark={false} onFinish={submit} disabled={createSchool.isPending}>
         <Form.Item name="name" label="Название" rules={[{ required: true, whitespace: true, message: 'Укажите название' }]}>
           <Input maxLength={255} placeholder="Школа № 101" />
         </Form.Item>
-        <Form.Item name="external_code" label="Код">
+        <Form.Item name="external_code" label="Код школы">
           <Input maxLength={80} placeholder="school-101" />
         </Form.Item>
       </Form>
@@ -241,132 +206,153 @@ function AddSchoolModal({ open, onClose }) {
   );
 }
 
-export default function Schools() {
-  const { school } = useSession();
-  const [params] = useSearchParams();
-  const teacherId = params.get('teacher');
-  return <SchoolDirectory key={`${school?.id}:${teacherId}`} initialTeacherId={teacherId} />;
-}
-
-function SchoolDirectory({ initialTeacherId }) {
-  const { school, setSchoolId, role } = useSession();
-  const isAdmin = role === 'system_admin';
-  const schoolsQ = useSchools();
+function SchoolRoster({ school, schools, onChangeSchool, isAdmin, canSeeSchoolAnalytics, user, teacherRole }) {
+  const navigate = useNavigate();
+  const directory = useTeacherDirectory(school.id);
   const users = useUsers({ enabled: isAdmin });
+  const [search, setSearch] = useState('');
   const [subject, setSubject] = useState();
-  const all = useAllTeachers(school?.id);
-  const initialIndex = all.data?.items.findIndex((t) => t.id === initialTeacherId) ?? -1;
-  const [pagination, setPg] = useState(null);
-  const pg = pagination ?? { page: Math.floor(Math.max(0, initialIndex) / 20) + 1, pageSize: 20 };
-  const [selection, setSelected] = useState();
-  const selected = selection === undefined ? all.data?.items[initialIndex] : all.data?.items.find((t) => t.id === selection?.id) ?? selection;
-  const [adding, setAdding] = useState(null);
-
-  const teachers = useTeachers(school?.id, { subject, ...pg });
-  const subjects = useMemo(() => [...new Set((all.data?.items ?? []).map((t) => t.subject))].sort(), [all.data]);
-  const userById = useMemo(() => Object.fromEntries((users.data ?? []).map((u) => [u.id, u])), [users.data]);
-  const canAnalytics = ['head', 'group_head', 'system_admin'].includes(role);
-  const wide = Grid.useBreakpoint().xl;
-  const pickSchool = (id) => { setSchoolId(id); setSelected(null); setSubject(undefined); setPg({ ...pg, page: 1 }); };
-  const linkedUserIds = new Set((all.data?.items ?? []).map((t) => t.user_id).filter(Boolean));
-
-  const columns = [
-    { title: 'Педагог', dataIndex: 'full_name', render: (v, t) => <Button type="link" style={{ padding: 0, height: 'auto' }} onClick={() => setSelected(t)}>{v ?? t.external_id}</Button> },
-    { title: 'Код', dataIndex: 'external_id', render: (v) => <code className="code">{v}</code> },
-    { title: 'Предмет', dataIndex: 'subject', render: (v) => <span className="muted">{v}</span> },
-    {
-      title: 'Учётная запись',
-      dataIndex: 'user_id',
-      render: (v) => (v ? <Tag bordered={false} className="tag-ok">{userById[v]?.login ?? 'связана'}</Tag> : <span className="muted">нет</span>),
-    },
-    { title: 'Статус', dataIndex: 'is_active', render: (v) => (v ? 'работает' : <span className="muted">Архив</span>) },
-  ];
+  const [status, setStatus] = useState();
+  const [page, setPage] = useState(1);
+  const [params, setParams] = useSearchParams();
+  const selectedId = params.get('teacher');
+  const setSelectedId = (id) => setParams(id ? { teacher: id } : {}, { replace: true });
+  const [modal, setModal] = useState(null);
+  const teachers = directory.data ?? [];
+  const subjects = Array.from(new Set(teachers.map((teacher) => teacher.subject))).sort((a, b) => a.localeCompare(b, 'ru'));
+  const accounts = new Map((users.data ?? []).map(({ id, name, login }) => [id, `${name} (${login})`]));
+  const linkedIds = new Set(teachers.map((teacher) => teacher.user_id).filter((id) => id != null));
+  const selected = teachers.find((teacher) => String(teacher.id) === selectedId);
+  const filtered = teachers.filter((teacher) => (
+    (!subject || teacher.subject === subject) &&
+    (!status || teacher.is_active === (status === 'active')) &&
+    matchesDirectorySearch(search, teacher.full_name, teacher.external_id, teacher.subject)
+  ));
+  const analyticsAllowed = (teacher) => canSeeSchoolAnalytics || (teacherRole && teacher.user_id === user.id);
+  const profileMissing = directory.error?.message === 'Учётная запись не связана с педагогом';
+  const directoryError = directory.error?.status === 403
+    ? profileMissing ? 'Ваш аккаунт не связан с профилем педагога в этой школе.' : 'Нет прав на просмотр педагогов этой школы.'
+    : directory.isError ? 'Не удалось загрузить педагогов.' : null;
 
   return (
-    <div className="page">
-      <PageHead
-        title="Школы и педагоги"
-        sub="Состав школ. Нагрузка и анкеты здесь не показываются."
-        extra={isAdmin && (
-          <>
-            <Button icon={<PlusOutlined />} onClick={() => setAdding('school')}>Школа</Button>
-            <Button type="primary" icon={<PlusOutlined />} disabled={!school} onClick={() => setAdding('teacher')}>Педагог</Button>
-          </>
-        )}
-      />
-
-      <div className="school-cards">
-        {schoolsQ.isPending
-          ? [0, 1].map((i) => <Card key={i}><Skeleton active title={{ width: 220 }} paragraph={{ rows: 1 }} /></Card>)
-          : schoolsQ.data.map((s) => (
-            <button key={s.id} type="button" aria-pressed={s.id === school?.id} className={`school-card${s.id === school?.id ? ' school-card--on' : ''}`} onClick={() => pickSchool(s.id)}>
-              <span className="school-card-head">
-                <span style={{ fontWeight: 600 }}>{s.name}</span>
-                {s.external_code && <code className="code">{s.external_code}</code>}
-              </span>
-              {s.id === school?.id && all.data && (
-                <span className="school-card-stats">
-                  <span><b>{all.data.total}</b> педагогов</span>
-                  <span><b>{linkedUserIds.size}</b> с учётной записью</span>
-                </span>
-              )}
-            </button>
-          ))}
-        {schoolsQ.data && !schoolsQ.data.length && <Empty description="Школ пока нет" />}
-      </div>
-
-      {school && (
-        <div className="with-aside">
-          <Card title={`Педагоги · ${school.name}`} style={{ minWidth: 0 }}>
-            <div className="filter-bar" style={{ marginBottom: 12 }}>
-              <Select
-                allowClear
-                placeholder="Все предметы"
-                aria-label="Предмет"
-                value={subject}
-                style={{ minWidth: 220 }}
-                options={subjects.map((s) => ({ value: s, label: s }))}
-                onChange={(v) => { setSubject(v); setPg({ ...pg, page: 1 }); }}
-              />
-            </div>
-            <ServerTable
-              query={teachers}
-              columns={columns}
-              page={pg.page}
-              pageSize={pg.pageSize}
-              onPageChange={(page, pageSize) => setPg({ page, pageSize })}
-              size="middle"
-              scroll={{ x: 520 }}
-              rowClassName={(t) => (t.id === selected?.id ? 'row-selected' : '')}
-              onRow={(t) => ({ onClick: () => setSelected(t), style: { cursor: 'pointer' } })}
-              locale={{ emptyText: subject ? 'По этому предмету никого' : 'В школе пока нет педагогов' }}
+    <>
+      <section className="directory-panel" aria-label="Выбранная школа">
+        <div className="directory-scope">
+          <div>
+            <h2>{school.name}</h2>
+            {(school.external_code || directory.isSuccess) && (
+              <div className="directory-summary">
+                {school.external_code && <span>{school.external_code}</span>}
+                {directory.isSuccess && <span>Педагогов {teachers.length}</span>}
+                {isAdmin && directory.isSuccess && <span>Связанных с аккаунтом {linkedIds.size}</span>}
+              </div>
+            )}
+          </div>
+          {schools.length > 1 && (
+            <Select
+              aria-label="Школа"
+              showSearch
+              optionFilterProp="label"
+              value={school.id}
+              onChange={onChangeSchool}
+              options={schools.map(({ id, name }) => ({ value: id, label: name }))}
             />
-          </Card>
-
-          {wide && (selected
-            ? <TeacherCard key={selected.id} teacher={selected} canAnalytics={canAnalytics} userName={userById[selected.user_id]?.name} />
-            : <Card className="side-card"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Выберите педагога" /></Card>)}
+          )}
         </div>
-      )}
+        {isAdmin && (
+          <div className="directory-actions" style={{ marginTop: 14 }}>
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => setModal('teacher')}>Добавить педагога</Button>
+            <Button icon={<UploadOutlined />} disabled={!directory.isSuccess || directory.isFetching} onClick={() => setModal('import')}>Импорт CSV</Button>
+          </div>
+        )}
+      </section>
 
-      {!wide && (
-        <Drawer open={Boolean(selected)} onClose={() => setSelected(null)} placement="bottom" height="60%" title="Карточка педагога" styles={{ body: { padding: 0 } }}>
-          {selected && <TeacherCard key={selected.id} teacher={selected} canAnalytics={canAnalytics} userName={userById[selected.user_id]?.name} />}
-        </Drawer>
-      )}
+      <section className="directory-panel" aria-label="Педагоги школы">
+        <div className="directory-toolbar">
+          <SearchInput className="directory-search" aria-label="Поиск педагогов" placeholder="Имя, код или предмет" value={search} onSearch={(value) => { setSearch(value); setPage(1); }} />
+          <Select aria-label="Предмет" allowClear showSearch placeholder="Все предметы" value={subject} onChange={(value) => { setSubject(value); setPage(1); }} options={subjects.map((value) => ({ value, label: value }))} />
+          <Select aria-label="Статус профиля" allowClear placeholder="Все профили" value={status} onChange={(value) => { setStatus(value); setPage(1); }} options={[
+            { value: 'active', label: 'Активные' }, { value: 'inactive', label: 'Неактивные' },
+          ]} />
+        </div>
+        <DirectoryResults
+          items={filtered}
+          page={page}
+          onPageChange={setPage}
+          loading={directory.isPending}
+          error={directoryError}
+          retry={directory.error?.status !== 403 ? directory.refetch : undefined}
+          empty={search || subject || status ? 'По этим фильтрам педагогов нет' : 'В этой школе пока нет педагогов'}
+          label="Педагоги"
+          renderItem={(teacher) => (
+            <article key={teacher.id} className="directory-entry" role="listitem">
+              <div className="directory-entry-main">
+                <button className="directory-entry-title-button" type="button" onClick={() => setSelectedId(teacher.id)}>{teacher.full_name || teacher.external_id}</button>
+                <div className="directory-entry-meta">{teacher.subject} / {teacher.external_id}</div>
+                <div className="directory-tags">
+                  <span className={`directory-tag${teacher.is_active ? ' directory-tag-active' : ''}`}>{teacher.is_active ? 'Профиль активен' : 'Профиль неактивен'}</span>
+                  {isAdmin && <span className="directory-tag">{teacher.user_id != null ? 'Аккаунт связан' : 'Аккаунт не связан'}</span>}
+                </div>
+              </div>
+              {analyticsAllowed(teacher) && <div className="directory-actions"><Button size="small" onClick={() => navigate(`/analytics/teachers/${teacher.id}`)}>Аналитика</Button></div>}
+            </article>
+          )}
+        />
+      </section>
 
-      {isAdmin && (
-        <>
-          <AddSchoolModal open={adding === 'school'} onClose={() => setAdding(null)} />
-          <AddTeacherModal
-            open={adding === 'teacher'}
-            schoolId={school?.id}
-            subjects={subjects}
-            users={(users.data ?? []).filter((u) => !linkedUserIds.has(u.id))}
-            onClose={() => setAdding(null)}
-          />
-        </>
+      <Drawer open={Boolean(selected)} onClose={() => setSelectedId(null)} title="Профиль педагога" size="default" destroyOnHidden>
+        {selected && (
+          <div className="directory-details">
+            <h2>{selected.full_name || selected.external_id}</h2>
+            <dl>
+              <dt>Школа</dt><dd>{school.name}</dd>
+              <dt>Предмет</dt><dd>{selected.subject}</dd>
+              <dt>Код</dt><dd>{selected.external_id}</dd>
+              <dt>Профиль</dt><dd>{selected.is_active ? 'Активен' : 'Неактивен'}</dd>
+              {isAdmin && <><dt>Аккаунт</dt><dd>{selected.user_id != null ? accounts.get(selected.user_id) || 'Связан' : 'Не связан'}</dd></>}
+            </dl>
+            {selected.ended_on && <div>Архив · последний день работы {dayjs(selected.ended_on).format('DD.MM.YYYY')}</div>}
+            {selected.archive_reason && <div>Причина · {selected.archive_reason}</div>}
+            {selected.previous_periods?.map((period) => (
+              <div key={period.start}>{dayjs(period.start).format('DD.MM.YYYY')} — {dayjs(period.end).format('DD.MM.YYYY')}
+                {period.archive_reason && ` · ${period.archive_reason}`}</div>
+            ))}
+            {selected.is_active && selected.started_on && <div>Работает с {dayjs(selected.started_on).format('DD.MM.YYYY')}</div>}
+            <div style={{ display: 'grid', gap: 10, marginTop: 16 }}>
+              {analyticsAllowed(selected) && <Button onClick={() => navigate(`/analytics/teachers/${selected.id}`)}>Открыть аналитику</Button>}
+              {isAdmin && selected.is_active && selected.user_id != null && <TransferTeacher teacher={selected} />}
+              {isAdmin && (selected.is_active || selected.ended_on) && <TeacherPeriod teacher={selected} />}
+            </div>
+          </div>
+        )}
+      </Drawer>
+      {modal === 'teacher' && <AddTeacherModal school={school} subjects={subjects} userOptions={(users.data ?? []).filter(({ id }) => !linkedIds.has(id)).map(({ id, name, login }) => ({ value: id, label: `${name} (${login})` }))} onClose={() => setModal(null)} />}
+      {modal === 'import' && <TeacherCsvImport school={school} teachers={teachers} onClose={() => setModal(null)} />}
+    </>
+  );
+}
+
+export default function Schools() {
+  const { school, setSchoolId, role, roles, user } = useSession();
+  const isAdmin = role === 'system_admin' || roles?.includes('system_admin');
+  const canSeeSchoolAnalytics = (roles ?? [role]).some((assigned) => ['head', 'group_head', 'system_admin'].includes(assigned));
+  const teacherRole = role === 'teacher' || roles?.includes('teacher');
+  const schools = useSchools();
+  const [adding, setAdding] = useState(false);
+  const navigate = useNavigate();
+
+  return (
+    <div className="page directory-page">
+      <PageHead
+        title={teacherRole ? "Моя школа" : "Школы и педагоги"}
+        extra={isAdmin && <Button icon={<PlusOutlined />} onClick={() => setAdding(true)}>Создать школу</Button>}
+      />
+      {schools.isError && (
+        <Alert type="error" showIcon message="Не удалось загрузить школы" action={<Button size="small" onClick={() => schools.refetch()}>Повторить</Button>} />
       )}
+      {school && <SchoolRoster key={school.id} school={school} schools={schools.data ?? []} onChangeSchool={(id) => { setSchoolId(id); navigate('/schools', { replace: true }); }} isAdmin={isAdmin} canSeeSchoolAnalytics={canSeeSchoolAnalytics} user={user} teacherRole={teacherRole} />}
+      {!school && schools.isSuccess && <div className="directory-panel"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={isAdmin ? 'Школ пока нет' : 'Нет доступных школ'} /></div>}
+      {adding && <AddSchoolModal onClose={() => setAdding(false)} />}
     </div>
   );
 }
