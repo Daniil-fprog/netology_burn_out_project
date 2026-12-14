@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import dayjs from 'dayjs';
 import { Alert, App, Button, Card, Dropdown, Grid, Pagination, Select, Tabs, Tag } from 'antd';
 import { DownloadOutlined, RightOutlined } from '@ant-design/icons';
@@ -11,10 +11,13 @@ import { surveysApi } from '../api/endpoints';
 import { saveBlob } from '../api/download';
 import { PageHead, StatusTag } from '../components/common';
 import { TableSkeleton } from '../components/Skeletons';
-import ServerTable, { PAGE_SIZES } from '../components/ServerTable';
+import { PAGE_SIZES } from '../components/ServerTable';
 import { CADENCE_LABELS, RESPONSE_STATUS, ResponseStatus, ScoreSquare, periodLabel, ToneChip } from '../components/SurveyQuestions';
 import HistoryPeriod, { dateKey, historyRange } from '../surveys/HistoryPeriod';
+import { formatTime } from './workload/journal';
+import useReportFilters from './reports/useReportFilters';
 import '../surveys/surveys.css';
+import './reports/history.css';
 
 const EXPORT_FORMATS = [
   ...(API_MODE === 'mock' ? [] : [{ key: 'xlsx', label: 'Нагрузка и анкеты (Excel)' }]),
@@ -24,42 +27,69 @@ const EXPORT_FORMATS = [
 
 const STATUS_OPTIONS = Object.entries(RESPONSE_STATUS).map(([value, { label }]) => ({ value, label }));
 
-function useHistoryView(prefix = '') {
-  const [params, setParams] = useSearchParams();
-  const paramKey = (name) => prefix ? `${prefix}-${name}` : name;
-  const get = (name) => params.get(paramKey(name)) ?? undefined;
-  const set = (values) => setParams((current) => {
-    const next = new URLSearchParams(current);
-    for (const [name, value] of Object.entries(values)) {
-      const key = paramKey(name);
-      if (value) next.set(key, value);
-      else next.delete(key);
-    }
-    return next;
-  }, { replace: true });
+function useHistoryView(section) {
+  const { get, set, search } = useReportFilters(section);
   const range = historyRange(get('from'), get('to'));
   const pageParam = Number(get('page'));
   const sizeParam = Number(get('size'));
   const page = Number.isSafeInteger(pageParam) && pageParam > 0 ? pageParam : 1;
   const pageSize = PAGE_SIZES.includes(sizeParam) ? sizeParam : PAGE_SIZES[0];
-  return { get, set, range, page, pageSize };
+  const reset = () => set({ from: null, to: null, teacher: null, survey: null, status: null, size: null, page: null });
+  return { get, set, reset, range, page, pageSize, search };
 }
 
-function Scores({ response }) {
-  const survey = useSurvey(response.school_id, response.survey_code, response.survey_version);
-  if (response.consent_revoked_at) return <span className="muted">Согласие отозвано</span>;
-  const questions = survey.data?.questions.filter((q) => q.type === 'integer_scale')
-    ?? Object.entries(response.answers ?? {}).filter(([, v]) => Number.isInteger(v)).map(([id]) => ({ id }));
-  if (!questions.length) return <span className="muted">—</span>;
+const shortScores = {
+  fatigue_frequency: 'Усталость', emotional_drain_frequency: 'Истощение', work_thoughts_after_hours: 'Мысли о работе',
+  persistent_exhaustion: 'Истощение', morning_dread: 'Тяжесть утром', emotional_distance: 'Отстранённость',
+  fatigue_score: 'Усталость', stress_score: 'Стресс', workload_perception: 'Нагрузка',
+  emotional_exhaustion_today: 'Истощение', recovery_capacity: 'Восстановление', control_over_tasks: 'Контроль задач',
+};
+
+function Scores({ response, questions, fallback }) {
+  if (response.consent_revoked_at || !questions?.length) {
+    return fallback ? <span className="muted">{response.consent_revoked_at ? 'Согласие отозвано' : fallback}</span> : null;
+  }
   return (
-    <div className="mera-history-scores" aria-label="Оценки">
+    <span className="mera-history-scores" aria-label="Оценки">
       {questions.map(({ id, title, min, max }) => (
         <span key={id} className="mera-history-score">
-          <span>{title ?? id}</span>
+          <span>{shortScores[id] ?? title ?? id}</span>
           <ScoreSquare value={response.answers?.[id]} title={title} min={min} max={max} />
         </span>
       ))}
-    </div>
+    </span>
+  );
+}
+
+function SurveyEntry({ response, backTo, showTone, name }) {
+  const survey = useSurvey(response.school_id, response.survey_code, response.survey_version);
+  const questions = survey.data?.questions.filter((q) => q.type === 'integer_scale');
+  const fallback = survey.isPending ? 'Загружаем оценки…' : survey.isError ? 'Оценки недоступны' : 'Нет оценок';
+  const daily = response.cadence === 'daily';
+  const date = dayjs(response.assessment_date);
+  const period = daily ? date.format('D MMMM YYYY') : periodLabel(response);
+  return (
+    <details className="response-entry">
+      <summary>
+        <span className="response-period">
+          <strong>{name || period}</strong>
+          <span>{name ? period + ' · ' : daily && date.format('dddd') + ' · '}{CADENCE_LABELS[response.cadence]}</span>
+        </span>
+        <ResponseStatus status={response.status} />
+        <RightOutlined aria-hidden />
+        <Scores response={response} questions={questions?.slice(0, 3)} fallback={fallback} />
+      </summary>
+      <div className="response-more">
+        <Scores response={response} questions={questions?.slice(3)} />
+        <div className="response-links">
+          {!daily && <span>Дата заполнения · {date.format('D MMMM YYYY')}</span>}
+          {showTone && !response.consent_revoked_at && response.text_analyses?.length > 0 && (
+            <span>Тон комментария <ToneChip analyses={response.text_analyses} /></span>
+          )}
+          <Link to={`/history/${response.id}`} state={{ backTo }}>Посмотреть ответы <RightOutlined aria-hidden /></Link>
+        </div>
+      </div>
+    </details>
   );
 }
 
@@ -68,15 +98,24 @@ function HistoryError({ query, title }) {
     action={<Button size="small" onClick={() => query.refetch()}>Повторить</Button>} />;
 }
 
-function useRowLink() {
-  const navigate = useNavigate();
-  return (path, state) => ({
-    style: { cursor: 'pointer' },
-    onClick: (event) => {
-      if (event.target.closest('a, button') || window.getSelection()?.toString()) return;
-      navigate(path, { state });
-    },
-  });
+function HistoryList({ query, view, title, empty, children }) {
+  const mobile = !Grid.useBreakpoint().md;
+  const { page, pageSize, set } = view;
+  if ((query.isError && !query.data) || query.isPaused) return <HistoryError query={query} title={title} />;
+  if (query.isPending || query.isPlaceholderData) return <TableSkeleton rows={6} />;
+  const { items, total } = query.data;
+  return (
+    <>
+      {items.length ? items.map(children) : <p className="muted">{empty}</p>}
+      {(total > pageSize || page > 1) && (
+        <Pagination simple={mobile} current={page} pageSize={pageSize} total={total}
+          showTotal={mobile ? undefined : (count, [from, to]) => `${from}–${to} из ${count}`}
+          showSizeChanger={!mobile && total > PAGE_SIZES[0]} pageSizeOptions={PAGE_SIZES}
+          onChange={(value, size) => set({ page: size === pageSize && value > 1 ? value : undefined, size: size !== PAGE_SIZES[0] ? size : undefined })}
+          className="mera-history-pagination" />
+      )}
+    </>
+  );
 }
 
 function ReportButton({ schoolId, schoolName, range, teacherId, teacherName, surveyCode, surveyTitle, status }) {
@@ -123,11 +162,9 @@ function ReportButton({ schoolId, schoolName, range, teacherId, teacherName, sur
 }
 
 function ResponsesTab({ schoolId, schoolName, isTeacher, teacherId: ownTeacherId, canExport, teacherName, teacherOptions, teachersReady }) {
-  const location = useLocation();
-  const rowLink = useRowLink();
-  const backTo = location.pathname + location.search;
-  const mobile = !Grid.useBreakpoint().md;
-  const { get, set, range, page, pageSize } = useHistoryView();
+  const view = useHistoryView('surveys');
+  const { get, set, range, page, pageSize, search } = view;
+  const backTo = search ? '/history?' + search : '/history';
   const surveyCode = get('survey');
   const status = Object.hasOwn(RESPONSE_STATUS, get('status')) ? get('status') : undefined;
   const requestedTeacher = get('teacher');
@@ -143,15 +180,6 @@ function ResponsesTab({ schoolId, schoolName, isTeacher, teacherId: ownTeacherId
   const surveyTitle = (code) => surveys.data?.find((s) => s.code === code)?.title ?? code;
   const surveyOptions = (surveys.data ?? []).filter((s) => s.is_current !== false)
     .map((s) => ({ value: s.code, label: CADENCE_LABELS[s.cadence] ?? s.title }));
-  const columns = [
-    { title: 'Период', key: 'date', render: (_, r) => <Link to={`/history/${r.id}`} state={{ backTo }} className="mera-history-detail-link">{periodLabel(r)}</Link> },
-    ...(isTeacher ? [] : [{ title: 'Педагог', dataIndex: 'teacher_id', render: teacherName }]),
-    { title: 'Анкета', dataIndex: 'cadence', render: (v, r) => <span title={surveyTitle(r.survey_code)}>{CADENCE_LABELS[v] ?? v}</span> },
-    { title: 'Статус', dataIndex: 'status', render: (v) => <ResponseStatus status={v} /> },
-    { title: 'Оценки', key: 'scores', render: (_, r) => <Scores response={r} /> },
-    ...(isTeacher ? [{ title: 'Тон текста', key: 'tone', render: (_, r) => canViewTone(r) && r.text_analyses?.length
-      ? <ToneChip analyses={r.text_analyses} short /> : <span className="muted">—</span> }] : []),
-  ];
 
   return (
     <>
@@ -165,45 +193,18 @@ function ResponsesTab({ schoolId, schoolName, isTeacher, teacherId: ownTeacherId
           <Select allowClear showSearch optionFilterProp="label" placeholder="Все педагоги" aria-label="Педагог"
             value={teacherId} options={teacherOptions} onChange={(value) => set({ teacher: value, page: undefined })} />
         )}
+        <Button onClick={view.reset}>Сбросить всё</Button>
         {canExport && <ReportButton {...{ schoolId, schoolName, range, teacherId, teacherName, surveyCode, status }} surveyTitle={surveyTitle(surveyCode)} />}
       </div>
 
-      {query.isError && !query.data ? <HistoryError query={query} title="Не удалось загрузить анкеты" /> : mobile ? (
-        query.isPending || query.isPlaceholderData ? <TableSkeleton rows={6} /> : (
-          <>
-            {!query.data?.items.length && <p className="muted">За выбранный период анкет нет.</p>}
-            {query.data?.items.map((r) => (
-              <Link key={r.id} to={`/history/${r.id}`} state={{ backTo }} className="history-item mera-history-item">
-                <div className="mera-history-item-heading">
-                  <strong>{CADENCE_LABELS[r.cadence]} · {periodLabel(r)}</strong>
-                  <RightOutlined className="muted" aria-hidden />
-                </div>
-                <div className="muted history-item-meta">
-                  {!isTeacher && <span>{teacherName(r.teacher_id)}</span>}
-                  <ResponseStatus status={r.status} />
-                  {canViewTone(r) && <ToneChip analyses={r.text_analyses} short />}
-                </div>
-                <Scores response={r} />
-              </Link>
-            ))}
-            {(query.data?.total > pageSize || page > 1) && (
-              <Pagination simple current={page} pageSize={pageSize} total={query.data.total}
-                onChange={(value) => set({ page: value > 1 ? value : undefined })} className="mera-history-pagination" />
-            )}
-          </>
-        )
-      ) : (
-        <ServerTable query={query} columns={columns} page={page} pageSize={pageSize}
-          onRow={(row) => rowLink('/history/' + row.id, { backTo })}
-          onPageChange={(p, size) => set({ page: p > 1 ? p : undefined, size: size !== PAGE_SIZES[0] ? size : undefined })}
-          size="middle" locale={{ emptyText: 'За выбранный период анкет нет' }} />
-      )}
+      <HistoryList query={query} view={view} title="Не удалось загрузить анкеты" empty="За выбранный период анкет нет.">
+        {(r) => <SurveyEntry key={r.id} response={r} backTo={backTo} showTone={canViewTone(r)} name={isTeacher ? null : teacherName(r.teacher_id)} />}
+      </HistoryList>
     </>
   );
 }
 
-const timeNumber = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
-const signedTime = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2, signDisplay: 'exceptZero' });
+const signedTime = (hours) => (hours > 0 ? '+' : '') + formatTime(hours);
 const signedPercent = new Intl.NumberFormat('ru-RU', { style: 'percent', maximumFractionDigits: 2, signDisplay: 'exceptZero' });
 
 function TimeResult({ comparison }) {
@@ -214,80 +215,82 @@ function TimeResult({ comparison }) {
 }
 
 function LogsTab({ schoolId, schoolName, archived, canExport, isTeacher, teacherName, teacherOptions, teachersReady }) {
-  const { get, set, range, page, pageSize } = useHistoryView('logs');
-  const rowLink = useRowLink();
+  const view = useHistoryView('logs');
+  const { get, set, range, page, pageSize } = view;
   const requestedTeacher = get('teacher');
   const teacherId = isTeacher || (teachersReady && !teacherOptions.some((option) => option.value === requestedTeacher))
     ? undefined : requestedTeacher;
   const query = useDailyRange(schoolId, {
     dateFrom: dateKey(range[0]), dateTo: dateKey(range[1]), teacherId, sort: 'date_desc', page, pageSize,
   });
-  const summary = query.data?.summary;
-  const period = query.data?.comparison;
-  const settings = query.data?.reference_settings;
-  const tableQuery = {
-    ...query,
-    data: query.data && { ...query.data, items: query.data.items.map((r) => ({ ...r, id: r.actual.id })) },
-  };
-  const columns = [
-    { title: 'Дата', dataIndex: 'work_date', render: (value) => isTeacher && !archived
-      ? <Link to={`/my/workload?date=${value}`} className="mera-history-detail-link">{dayjs(value).format('dd, D MMM')}</Link> : dayjs(value).format('dd, D MMM') },
-    ...(isTeacher ? [] : [{ title: 'Педагог', dataIndex: 'teacher_id', render: teacherName }]),
-    { title: 'Вид дня', dataIndex: 'day_type', render: (v) => <span className="muted">{v}</span> },
-    { title: 'Статус', key: 'status', render: (_, r) => <StatusTag status={r.actual.status} /> },
-    { title: 'Всего, ч', key: 'total', align: 'right', render: (_, r) => <b className="num">{timeNumber.format(r.actual.total_hours)}</b> },
-    { title: 'В школе', key: 'school', align: 'right', render: (_, r) => <span className="num">{timeNumber.format(r.actual.at_school_hours)}</span> },
-    { title: 'Дома', key: 'home', align: 'right', render: (_, r) => <span className="num">{timeNumber.format(r.actual.at_home_hours)}</span> },
-    { title: 'Ориентир, ч', key: 'reference', align: 'right', className: 'num',
-      render: (_, r) => r.comparison ? timeNumber.format(r.comparison.reference) : '—' },
-    { title: 'Отклонение, ч', key: 'delta', align: 'right', className: 'num',
-      render: (_, r) => r.comparison ? signedTime.format(r.comparison.delta) : '—' },
-    { title: 'Отклонение, %', key: 'ratio', align: 'right', className: 'num',
-      render: (_, r) => r.comparison?.ratio == null ? '—' : signedPercent.format(r.comparison.ratio) },
-    { title: 'Итог', key: 'result', render: (_, r) => <TimeResult comparison={r.comparison} /> },
-  ];
-
+  const { summary, comparison: period, reference_settings: settings } = query.isPlaceholderData ? {} : query.data ?? {};
+  const referenceNote = settings && (
+    <span className="muted">
+      Ориентир — {formatTime(settings.hours_per_day)} за рабочий день с завершённым журналом.{' '}
+      Не учитываются дни следующих типов — {settings.excluded_day_types.join(', ')}.{' '}
+      При нулевом ориентире процент не рассчитывается.
+    </span>
+  );
   return (
     <>
       <HistoryPeriod range={range} onChange={([from, to]) => set({ from: dateKey(from), to: dateKey(to), page: undefined })}
         calendarId="log-history-calendar" label="Дата журнала" />
-      {!isTeacher && (
-        <div className="mera-history-filters">
-          <Select allowClear showSearch optionFilterProp="label" placeholder="Все педагоги" aria-label="Педагог"
-            value={teacherId} options={teacherOptions} onChange={(value) => set({ teacher: value, page: undefined })} />
-          {canExport && <ReportButton {...{ schoolId, schoolName, range, teacherId, teacherName }} />}
-        </div>
-      )}
+      <div className="mera-history-filters">
+        {!isTeacher && <Select allowClear showSearch optionFilterProp="label" placeholder="Все педагоги" aria-label="Педагог"
+          value={teacherId} options={teacherOptions} onChange={(value) => set({ teacher: value, page: undefined })} />}
+        <Button onClick={view.reset}>Сбросить всё</Button>
+        {canExport && <ReportButton {...{ schoolId, schoolName, range, teacherId, teacherName }} />}
+      </div>
       {summary && (
         <div className="summary-line">
-          <span>Всего <b>{timeNumber.format(summary.actual_hours)} ч</b></span>
-          <span>В выходные <b>{timeNumber.format(summary.weekend_hours)} ч</b></span>
+          <span>Всего <b>{formatTime(summary.actual_hours)}</b></span>
+          <span>В выходные <b>{formatTime(summary.weekend_hours)}</b></span>
           <span>Журналов <b>{summary.observed_days}</b></span>
           <span>Завершено <b>{summary.completed_days}</b></span>
         </div>
       )}
       {period && (
         <div className="summary-line">
-          <span>По завершённым журналам <b>{timeNumber.format(period.hours)} ч</b></span>
-          <span>ориентир <b>{timeNumber.format(period.reference)} ч</b></span>
-          <span>отклонение <b>{signedTime.format(period.delta)} ч{period.ratio != null && ` (${signedPercent.format(period.ratio)})`}</b></span>
+          <span>По завершённым журналам <b>{formatTime(period.hours)}</b></span>
+          <span>ориентир <b>{formatTime(period.reference)}</b></span>
+          <span>отклонение <b>{signedTime(period.delta)}{period.ratio != null && ` (${signedPercent.format(period.ratio)})`}</b></span>
           <TimeResult comparison={period} />
         </div>
       )}
-      {query.isError && !query.data ? <HistoryError query={query} title="Не удалось загрузить журналы" /> : (
-        <ServerTable scroll={{ x: 'max-content' }}
-          onRow={isTeacher && !archived ? (row) => rowLink('/my/workload?date=' + row.work_date) : undefined}
-          footer={() => settings && (
-            <span className="muted">
-              Ориентир — {timeNumber.format(settings.hours_per_day)} ч за рабочий день с завершённым журналом.{' '}
-              Исключённые типы дней — {settings.excluded_day_types.join(', ')}.{' '}
-              При нулевом ориентире процент не рассчитывается.
-            </span>
-          )}
-          query={tableQuery} columns={columns} page={page} pageSize={pageSize}
-          onPageChange={(p, size) => set({ page: p > 1 ? p : undefined, size: size !== PAGE_SIZES[0] ? size : undefined })}
-          size="middle" locale={{ emptyText: 'За выбранный период журналов нет' }} />
-      )}
+      <HistoryList query={query} view={view} title="Не удалось загрузить журналы" empty="За выбранный период журналов нет.">
+        {({ actual, work_date: date, day_type: type, teacher_id: id, comparison }) => (
+          <details key={actual.id} className="response-entry log-entry">
+            <summary>
+              <span className="response-period">
+                <strong>{isTeacher ? dayjs(date).format('dd, D MMMM YYYY') : teacherName(id)}</strong>
+                <span>{!isTeacher && dayjs(date).format('D MMMM YYYY') + ' · '}{type}</span>
+              </span>
+              <StatusTag status={actual.status} />
+              <b className="log-total">{formatTime(actual.total_hours)}</b>
+              <RightOutlined aria-hidden />
+            </summary>
+            <div className="response-more">
+              <div className="summary-line">
+                <span>В школе <b>{formatTime(actual.at_school_hours)}</b></span>
+                <span>Дома <b>{formatTime(actual.at_home_hours)}</b></span>
+                <span>Другое <b>{formatTime(actual.other_hours ?? Math.max(0, actual.total_hours - actual.at_school_hours - actual.at_home_hours))}</b></span>
+              </div>
+              {comparison ? (
+                <div className="summary-line">
+                  <span>Ориентир <b>{formatTime(comparison.reference)}</b></span>
+                  <span>Отклонение <b>{signedTime(comparison.delta)}
+                    {comparison.ratio != null && ` (${signedPercent.format(comparison.ratio)})`}</b></span>
+                  <TimeResult comparison={comparison} />
+                </div>
+              ) : <p className="muted">Для этого журнала нет сравнения с ориентиром.</p>}
+              {isTeacher && !archived && (
+                <div className="response-links"><Link to={'/my/workload?date=' + date}>Открыть журнал <RightOutlined aria-hidden /></Link></div>
+              )}
+            </div>
+          </details>
+        )}
+      </HistoryList>
+      {referenceNote}
     </>
   );
 }

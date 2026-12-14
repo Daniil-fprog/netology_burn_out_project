@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { displayDuration, parseWorkPhrases, readDuration, recordToken, splitDuration, sumHours } from './journal.js';
+import { displayDuration, entryData, formatTime, lessonTime, parseWorkPhrases, readDuration, recordToken, splitDuration, sumHours, sumRows } from './journal.js';
 import { clearWorkloadDrafts, dayStore, journalKey, readPreferences, writePreferences } from './storage.js';
 import { startDictation } from './dictation.js';
+import { breakdown } from './breakdown.js';
 
 const workTypes = [
   { id: '1', code: 'lessons', name: 'Проведение уроков', is_active: true },
@@ -12,10 +13,53 @@ const workTypes = [
   { id: '5', code: 'other', name: 'Другое', is_active: true },
 ];
 
+test('распределение объединяет одинаковые работы дома и в школе', () => {
+  const parts = breakdown([
+    { workTypeId: '1', ...splitDuration(3.75), place: 'school' },
+    { workTypeId: '2', ...splitDuration(0.5), place: 'school' },
+    { workTypeId: '2', ...splitDuration(0.75), place: 'home' },
+  ], workTypes);
+  assert.deepEqual(parts.map((p) => [p.name, p.percent, p.start, p.end]), [
+    ['Проведение уроков', '75%', 0, 75],
+    ['Проверка работ', '25%', 75, 100],
+  ]);
+  assert.notEqual(parts[0].color, parts[1].color);
+  assert.deepEqual(breakdown([], workTypes), []);
+});
+
+test('цвета в диаграмме различаются даже для далёких друг от друга позиций справочника', () => {
+  const types = Array.from({ length: 10 }, (_, id) => ({ id, name: String(id) }));
+  const parts = breakdown([0, 9].map((workTypeId) => ({ workTypeId, ...splitDuration(1) })), types);
+  assert.notEqual(parts[0].color, parts[1].color);
+});
+
 test('разбирает количество уроков и длительность одного урока', () => {
   for (const phrase of ['5 уроков по 45 минут', 'пять уроков по сорок пять минут']) {
     assert.deepEqual(parseWorkPhrases(phrase, workTypes), [{ fragment: phrase, workTypeId: '1', hours: 3.75, place: 'school' }]);
   }
+});
+
+test('подсчёт уроков сохраняет формат журнала и игнорирует пустые строки', () => {
+  const row = { workTypeId: '1', comment: '', place: 'school', ...lessonTime('5', '45') };
+  assert.deepEqual(entryData(row), { work_type_id: '1', comment: null, location: 'school', duration_hours: 3.75 });
+  assert.equal(sumRows([row, splitDuration(1), { ...row, ...lessonTime('', '45') }]), 3.75);
+  assert.equal(readDuration(lessonTime(32, 45)), 24);
+  assert.equal(readDuration(lessonTime(33, 45)), null);
+  assert.equal(readDuration(lessonTime('1.5', 40)), null);
+  assert.equal(formatTime(-1.95), '−1 ч 57 мин');
+  assert.equal(formatTime(5.25), '5 ч 15 мин');
+  assert.equal(formatTime(null), '—');
+});
+
+test('для уроков без времени запрашивает длительность, понимает разговорные фразы', () => {
+  const phrase = 'Провела пять уроков';
+  assert.equal(parseWorkPhrases(phrase, workTypes)[0].needsLessonMinutes, true);
+  assert.equal(parseWorkPhrases(phrase, workTypes, 40)[0].hours, 3.3333);
+  const parsed = parseWorkPhrases('Полчаса проверяла тетради дома; час готовилась к урокам; полтора часа проверяла работы; проверка работ 2 час; проверка работ час с половиной', workTypes);
+  assert.deepEqual(parsed.map((row) => row.hours), [0.5, 1, 1.5, 2, 1.5]);
+  assert.equal(parsed[0].place, 'home');
+  const classHour = { id: '6', code: 'class_management', name: 'Классное руководство', is_active: true };
+  assert.equal(parseWorkPhrases('Классный час 45 минут', [classHour])[0].hours, 0.75);
 });
 
 test('разбирает длительность, места и несколько работ', () => {

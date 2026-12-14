@@ -2,40 +2,60 @@ import dayjs from 'dayjs';
 import { useState } from 'react';
 import { Alert, Button, Card, Segmented, Skeleton } from 'antd';
 import { useWorkloadAndWellbeing } from '../api/queries';
-import { fmtH } from '../components/common';
+import { formatTime } from './workload/journal';
+import { fmtH, fmtN } from '../components/common';
+import { comparisonValues, difference } from './reports/metrics';
 import { dailyPattern, previousRange, summarize } from './insights';
 
 const iso = (d) => d.format('YYYY-MM-DD');
-const measures = [['hours', 'Всего часов'], ['days', 'Дней с записями'], ['responses', 'Ежедневных анкет'], ['fatigue', 'Усталость, среднее'], ['stress', 'Стресс, среднее']];
+const measures = [['hours', 'Время работы'], ['days', 'Дней с записями'], ['responses', 'Ежедневных анкет'], ['fatigue', 'Усталость, среднее'], ['stress', 'Стресс, среднее']];
 
 export default function PeriodComparison({ schoolId, teacherId, range, rows }) {
   const [start, end] = previousRange(range);
   const previous = useWorkloadAndWellbeing(schoolId, teacherId, { dateFrom: iso(start), dateTo: iso(end) });
   const pattern = dailyPattern(rows);
-  const current = summarize(rows);
-  const before = summarize(previous.data ?? []);
+  const current = comparisonValues(rows);
+  const before = comparisonValues(previous.data ?? []);
+  const change = difference(current.hours, before.hours);
+  const comparable = measures.some(([key]) => difference(current[key], before[key]) != null);
+  const dates = ([from, to]) => `${from.format('D MMM YYYY')} – ${to.format('D MMM YYYY')}`;
   return (
-    <Card className="comparison" title="Что изменилось" extra={<span className="muted">Прошлый период · {start.format('D MMM YYYY')} – {end.format('D MMM YYYY')}</span>}>
-      {previous.isError ? <Alert type="warning" message="Нет данных для сравнения" action={<Button onClick={() => previous.refetch()}>Повторить</Button>} />
+    <Card className="comparison" title="Что изменилось">
+      <div className="comparison-dates">
+        <span>Раньше · {dates([start, end])}</span><span>Сейчас · {dates(range)}</span>
+      </div>
+      {previous.isError || previous.isPaused ? <Alert type="warning" message="Не удалось загрузить прошлый период" action={<Button onClick={() => previous.refetch()}>Повторить</Button>} />
         : previous.isPending || previous.isPlaceholderData ? <Skeleton active /> : (
-          <table>
-            <thead><tr><th>Показатель</th><th>Раньше</th><th>Сейчас</th><th>Разница</th></tr></thead>
-            <tbody>
-              {measures.map(([key, label]) => {
-                const diff = current[key] == null || before[key] == null ? null : current[key] - before[key];
-                const count = key === 'days' || key === 'responses';
-                return (
-                  <tr key={key}><th>{label}</th>
-                    <td>{count ? before[key] : fmtH(before[key])}</td>
-                    <td>{count ? current[key] : fmtH(current[key])}</td>
-                    <td>{fmtH(diff, { sign: true })}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <>
+            {!comparable ? (
+              <p>{!rows.length ? 'За выбранный период нет записей для сравнения.'
+                : previous.data?.length ? 'У периодов нет общих показателей для сравнения.' : 'За прошлый период нет записей для сравнения.'}</p>
+            ) : change != null && (
+              <p>{Math.round(Math.abs(change) * 60) === 0 ? 'Время работы не изменилось.' : (
+                <>За выбранный период записано на <b>{formatTime(Math.abs(change))}</b> {change > 0 ? 'больше' : 'меньше'} работы.</>
+              )} Дней с записями было {before.days}, сейчас {current.days}.</p>
+            )}
+            <table>
+              <thead><tr><th>Показатель</th><th>Раньше</th><th>Сейчас</th><th>Разница</th></tr></thead>
+              <tbody>
+                {measures.map(([key, label]) => {
+                  const diff = difference(current[key], before[key]);
+                  const format = key === 'hours' ? formatTime : key === 'days' || key === 'responses' ? fmtN : fmtH;
+                  const plus = key === 'hours' ? Math.round(diff * 60) > 0 : diff >= 0.005;
+                  return (
+                    <tr key={key}><th scope="row">{label}</th>
+                      <td>{format(before[key])}</td>
+                      <td>{format(current[key])}</td>
+                      <td>{plus ? '+' : ''}{format(diff)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            <p>Прочерк означает, что для этого показателя недостаточно данных.</p>
+          </>
         )}
-      {pattern && <p>Самый загруженный день по средним часам — {dayjs().day(pattern.day).format('dddd')} ({fmtH(pattern.mean)} ч).
+      {pattern && <p>Самый загруженный день по средним часам — {dayjs().day(pattern.day).format('dddd')} ({formatTime(pattern.mean)}).
         Учтены дни недели с двумя и более записями.</p>}
     </Card>
   );
@@ -63,7 +83,7 @@ export function AnnualMap({ schoolId, teacherId, onPick }) {
             <div className="annual-grid" ref={showLatestWeek}>
               {days.map((d, i) => {
                 const value = values.get(iso(d));
-                const label = d.format('D MMMM YYYY') + ' · ' + (value == null ? 'нет данных' : metric === 'hours' ? fmtH(value) + ' ч' : value + ' из 5');
+                const label = d.format('D MMMM YYYY') + ' · ' + (value == null ? 'нет данных' : metric === 'hours' ? formatTime(value) : value + ' из 5');
                 const ratio = value == null ? 0 : Math.min(1, value / (metric === 'hours' ? 12 : 5));
                 return (
                   <button key={iso(d)} aria-label={label} title={label} disabled={value == null}

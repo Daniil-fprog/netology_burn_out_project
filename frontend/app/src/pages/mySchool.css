@@ -1,0 +1,32 @@
+.my-school { overflow-wrap: anywhere; }
+.my-school h2 { margin: 0; font-size: 20px; line-height: 1.35; }
+.my-school .school-heading, .school-self, .school-numbers, .colleague {
+  display: flex; gap: 16px; align-items: center; flex-wrap: wrap;
+}
+.my-school .school-heading { background: var(--soft); flex-direction: row; justify-content: flex-start; color: var(--emphasis); }
+.school-heading > .anticon { font-size: 27px; }
+.school-heading h2, .school-person { flex: 1 1 160px; min-width: 0; }
+.school-heading .ant-select { max-width: 100%; width: 250px; }
+.school-numbers { gap: 8px 24px; font-size: 14px; }
+.school-numbers b { margin-left: 5px; font-size: 18px; }
+.school-self a { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; font-weight: 500; }
+.school-person p { margin: 5px 0 0; color: var(--muted); font-size: 14px; }
+.school-since::before { content: ' · '; }
+.my-school h2 small { display: inline-block; font-size: 13px; color: var(--emphasis); background: var(--soft); padding: 3px 8px; border-radius: 8px; vertical-align: middle; }
+.staff-initials { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 50%; background: var(--soft); color: var(--emphasis); font-weight: 600; }
+.school-self .staff-initials { width: 56px; height: 56px; background: var(--nav); color: white; font-size: 19px; }
+.colleagues .directory-toolbar h2 { flex: 1 1 190px; }
+.colleagues .directory-list { grid-template-columns: repeat(auto-fit, minmax(min(310px, 100%), 1fr)); gap: 12px; }
+.colleague { border: 1px solid var(--border); border-radius: 12px; padding: 16px; flex-wrap: nowrap; gap: 12px; }
+.colleague b { font-weight: 600; }
+@media (max-width: 640px) {
+  .my-school .school-heading, .school-self { gap: 10px; }
+  .my-school h2 { font-size: 17px; }
+  .school-since { display: block; margin-top: 3px; }
+  .school-since::before { content: none; }
+  .school-self a { justify-content: center; width: 100%; border-top: 1px solid var(--border); }
+  .school-self .staff-initials { width: 44px; height: 44px; font-size: 16px; }
+  .colleague { padding: 12px; gap: 10px; }
+  .colleagues .directory-list { gap: 8px; }
+  .school-numbers { font-size: 13px; gap: 4px 12px; }
+}

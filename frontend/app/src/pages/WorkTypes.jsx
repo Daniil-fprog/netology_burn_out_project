@@ -68,10 +68,23 @@ function WorkTypeModal({ initial, groups, onClose, onSave, saving }) {
   );
 }
 
+const examples = {
+  documentation: 'Заполнение журнала, отчётов и планов.',
+  parent_communication: 'Переписка и встречи с родителями, родительские собрания.',
+  lessons: 'Проведение занятий по расписанию.',
+  grading: 'Проверка тетрадей, контрольных и домашних заданий.',
+  preparation: 'Подбор материалов, составление заданий и презентаций.',
+  meetings_methodology: 'Педсоветы, совещания и методические объединения.',
+  substitutions: 'Уроки вместо отсутствующего коллеги.',
+  class_management: 'Классные часы и организация мероприятий класса.',
+  other: 'Если подходящего вида нет, опишите работу в комментарии.',
+};
+
 export default function WorkTypes() {
-  const { role, roles } = useSession();
+  const { role } = useSession();
   const { message, modal } = App.useApp();
-  const canEdit = role === 'system_admin' || roles?.includes('system_admin');
+  const canEdit = role === 'system_admin';
+  const showCodes = role !== 'teacher' || canEdit;
   const [status, setStatus] = useState('active');
   const [search, setSearch] = useState('');
   const [group, setGroup] = useState();
@@ -86,7 +99,7 @@ export default function WorkTypes() {
   const editorGroups = Array.from(new Set([...Object.keys(GROUP_LABELS), ...groups])).map((value) => ({ value, label: getGroupLabel(value) }));
   const rows = entries.filter((entry) => (
     entry.is_active === (status === 'active') && (!group || entry.category_group === group) &&
-    matchesDirectorySearch(search, entry.name, entry.code, entry.description, getGroupLabel(entry.category_group))
+    matchesDirectorySearch(search, entry.name, showCodes ? entry.code : examples[entry.code], entry.description, getGroupLabel(entry.category_group))
   ));
 
   const onSave = async ({ code, name, description, ...rest }) => {
@@ -131,7 +144,7 @@ export default function WorkTypes() {
       <PageHead title="Виды работ" extra={canEdit && <Button type="primary" icon={<PlusOutlined />} onClick={() => setEditing({})}>Добавить вид работы</Button>} />
       <section className="directory-panel" aria-label="Справочник видов работ">
         <div className="directory-toolbar">
-          <SearchInput className="directory-search" aria-label="Поиск видов работ" value={search} onSearch={(value) => { setSearch(value); setPage(1); }} placeholder="Название или код" />
+          <SearchInput className="directory-search" aria-label="Поиск видов работ" value={search} onSearch={(value) => { setSearch(value); setPage(1); }} placeholder={showCodes ? 'Название или код' : 'Название или описание'} />
           <Select aria-label="Группа видов работ" allowClear placeholder="Все группы" value={group} onChange={(value) => { setGroup(value); setPage(1); }} options={groups.map((value) => ({ value, label: getGroupLabel(value) }))} />
           <Segmented aria-label="Статус вида работы" value={status} onChange={(value) => { setStatus(value); setPage(1); }} options={[
             { value: 'active', label: 'Активные' }, { value: 'archived', label: 'Архив' },
@@ -156,7 +169,8 @@ export default function WorkTypes() {
             <article key={entry.id} className="directory-entry" role="listitem">
               <div className="directory-entry-main">
                 <h2 className="directory-entry-title">{entry.name}</h2>
-                <div className="directory-entry-meta">{getGroupLabel(entry.category_group)} / {entry.code}</div>
+                <div className="directory-entry-meta">{getGroupLabel(entry.category_group)}{showCodes && ` / ${entry.code}`}</div>
+                {!showCodes && !entry.description && examples[entry.code] && <p className="directory-helper">{examples[entry.code]}</p>}
                 {entry.description && <p className="directory-helper">{entry.description}</p>}
                 {(entry.requires_comment || canEdit) && (
                   <div className="directory-tags">

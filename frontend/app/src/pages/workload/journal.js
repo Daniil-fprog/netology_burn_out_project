@@ -32,6 +32,23 @@ export function displayDuration(hours) {
 
 export const sumHours = (hours) => hours.reduce((total, value) => total + Math.round(value * HOUR_SCALE), 0) / HOUR_SCALE;
 
+export function formatTime(hours) {
+  if (hours == null || !Number.isFinite(Number(hours))) return '—';
+  const minutes = Math.round(Math.abs(hours) * 60);
+  return (hours < 0 && minutes ? '−' : '') + displayDuration(minutes / 60);
+}
+
+export const sumRows = (rows) => sumHours(rows.map((row) => row.workTypeId ? readDuration(row) ?? 0 : 0));
+
+export function lessonTime(count, minutes) {
+  const total = Number(count) * Number(minutes);
+  const valid = /^\d+$/.test(count) && /^\d+$/.test(minutes) && total > 0 && total <= 1440;
+  return {
+    lessonCount: count, lessonMinutes: minutes,
+    ...(valid ? splitDuration(total / 60) : { hourText: '', minuteText: '' }),
+  };
+}
+
 export const entryData = ({ workTypeId, ...row }) => ({
   work_type_id: workTypeId,
   duration_hours: readDuration(row),
@@ -73,7 +90,10 @@ const wordsToNumbers = (text) => text
   .replace(/\p{L}+/gu, (word) => numbers[word] ?? tens[word] ?? word);
 
 function parseHours(text) {
-  const phrase = wordsToNumbers(text);
+  const phrase = wordsToNumbers(text)
+    .replace(/(?<!\S)полчаса(?!\p{L})/gu, '30 минут')
+    .replace(/(?<!\S)(?:1\s+)?час\s+с\s+половиной(?!\p{L})/gu, '1,5 часа')
+    .replace(/(?<!\S)(?<!\d\s+|классный\s+)час(?!\p{L})/gu, '1 час');
   if (/(?:^|\s)[−-]\s*\d/u.test(phrase)) return null;
   const quantity = phrase.match(/(?:^|\s)(\d+)\s+[^\d]+?\s+по\s+(?=\d)/u);
   const duration = quantity ? phrase.slice(quantity.index + quantity[0].length) : phrase;
@@ -94,15 +114,19 @@ function identifyType(text, active) {
   return active.find((type) => type.code === code);
 }
 
-export function parseWorkPhrases(input, workTypes) {
+export function parseWorkPhrases(input, workTypes, lessonMinutes) {
   const active = workTypes.filter((type) => type.is_active);
   return input.split(/\n|;|(?<!\d),|,(?!\d)/u).map((fragment) => fragment.trim()).filter(Boolean).map((fragment) => {
     const text = normalize(fragment);
-    const workTypeId = identifyType(text, active)?.id;
-    const hours = parseHours(text);
+    const type = identifyType(text, active);
+    const workTypeId = type?.id;
+    let hours = parseHours(text);
     const place = /(?:^|\s)(?:дома|из дома)(?:$|[^\p{L}])/u.test(text) ? 'home'
       : /(?:^|\s)(?:в другом месте|вне школы)(?:$|[^\p{L}])/u.test(text) ? 'other' : 'school';
     if (!workTypeId) return { fragment, error: 'Вид работы не распознан' };
+    const count = type.code === 'lessons' && wordsToNumbers(text).match(/^(?:пров[её]л[аи]?\s+)?(\d+)\s+урок(?:а|ов)?(?:\s+(?:дома|в школе|вне школы))?[.!]?$/u)?.[1];
+    if (count && !lessonMinutes) return { fragment, needsLessonMinutes: true, error: 'Выберите длительность урока' };
+    if (count) hours = readDuration(lessonTime(count, lessonMinutes));
     if (!(hours > 0 && hours <= 24)) return { fragment, error: 'Укажите длительность больше нуля и до 24 часов' };
     return { fragment, workTypeId, hours, place };
   });

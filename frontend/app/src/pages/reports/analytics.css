@@ -1,0 +1,94 @@
+.analytics-page .filter-bar { max-width: 100%; }
+.analytics-page .report-teacher { width: min(100%, 275px); }
+.analytics-page .range-compact { min-width: 0; max-width: 100%; }
+.analytics-page .analytics-tools { max-width: 100%; }
+.report-sections {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.report-sections button {
+  border: none;
+  padding: 8px 6px;
+  min-height: 42px;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.3;
+  border-radius: 10px;
+  color: var(--text);
+  background: transparent;
+  cursor: pointer;
+}
+.report-sections button:hover { background: var(--soft); }
+.report-sections button[aria-selected=true] { color: var(--primary); background: var(--soft); font-weight: 600; }
+.report-findings { margin: 0 0 16px; line-height: 1.55; }
+.report-findings p { margin: 4px 0; }
+.analytics-page .day-label { line-height: 1.2; }
+.analytics-page .day-label small, .survey-matrix small { display: block; color: var(--muted); font-size: .92em; font-weight: 400; }
+.analytics-page .chart-nav { text-align: center; gap: 4px; }
+.analytics-page .chart-nav span:only-child { margin: auto; }
+.analytics-page .chart-nav button { flex: none; }
+.analytics-page .day-chart-scroll { overflow: visible; }
+.report-sections-content > .ant-card { margin-bottom: 16px; }
+.survey-block + .survey-block { margin-top: 22px; }
+.survey-block h3 { font-size: 16px; margin: 0 0 10px; }
+.survey-matrix {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 14px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+.survey-matrix + .survey-matrix { margin-top: 18px; }
+.survey-matrix th, .survey-matrix td { padding: 5px 1px; font-weight: 400; }
+.survey-matrix th:first-child { width: 38%; text-align: left; overflow-wrap: anywhere; }
+.survey-matrix thead th { background: var(--soft); font-weight: 600; font-size: 13px; }
+.survey-matrix thead th:first-child { padding-left: 8px; border-radius: 6px 0 0 6px; }
+.survey-matrix thead th:last-child { border-radius: 0 6px 6px 0; }
+.survey-matrix tbody tr + tr { border-top: 1px solid var(--border); }
+.survey-matrix td .score-sq { margin: auto; }
+.comparison-dates { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 14px; }
+.analytics-page .comparison table { margin-top: 12px; }
+.analytics-page .comparison td { font-weight: 500; }
+
+@media screen {
+  .report-sections-content:not([data-section=summary]) > .kpi-grid,
+  .report-sections-content:not([data-section=workload]) > .report-workload,
+  .report-sections-content:not([data-section=wellbeing]) > .report-wellbeing,
+  .report-sections-content:not([data-section=comparison]) > .comparison,
+  .report-sections-content[data-section=comparison] > .day-report { display: none; }
+}
+@media (max-width: 1040px) {
+  .report-sections { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 670px) {
+  .analytics-page .report-teacher { width: 100%; }
+  .report-sections button { font-size: 14px; }
+  .analytics-page .chart-nav { font-size: 12px; }
+  .survey-matrix { font-size: 13px; }
+  .survey-matrix thead th { font-size: 12px; }
+  .survey-matrix th:first-child { width: 43%; }
+  .analytics-page .comparison table { table-layout: fixed; font-size: 12px; }
+  .analytics-page .comparison th:first-child { width: 32%; }
+  .analytics-page .comparison td { overflow-wrap: normal; }
+}
+@media (max-width: 380px) {
+  .analytics-page .comparison table { font-size: 11px; }
+  .analytics-page .comparison th:first-child { width: 30%; }
+  .report-sections button { font-size: 13px; }
+}
+@media print {
+  .report-sections, .report-findings, .day-report-title, .day-report-note { display: none; }
+  .analytics-page .report-wellbeing { break-inside: auto; }
+  .survey-matrix { font-size: 11px; break-inside: avoid; }
+  .survey-matrix thead th { font-size: 10px; }
+  .survey-matrix td .score-sq { width: 20px; height: 20px; font-size: 11px; }
+  .survey-matrix th:first-child { width: 30%; }
+  .print-days { table-layout: fixed; overflow-wrap: anywhere; }
+}

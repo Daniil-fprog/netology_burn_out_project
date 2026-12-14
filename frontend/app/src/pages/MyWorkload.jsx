@@ -2,24 +2,27 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { Link, useSearchParams } from 'react-router-dom';
 import dayjs from 'dayjs';
 import {
-  Alert, App, Button, Card, DatePicker, Input, Segmented, Select, Skeleton,
+  Alert, App, Button, Card, DatePicker, Input, InputNumber, Segmented, Select, Skeleton,
 } from 'antd';
 import {
-  LeftOutlined, RightOutlined, PlusOutlined, DeleteOutlined, EditOutlined, MinusOutlined, MessageOutlined, CheckCircleFilled,
-  AudioOutlined, CopyOutlined, DownOutlined, StarFilled, StarOutlined, UnorderedListOutlined,
+  LeftOutlined, RightOutlined, PlusOutlined, DeleteOutlined, MinusOutlined, MessageOutlined, ArrowLeftOutlined,
+  ThunderboltOutlined, DownOutlined, StarFilled, StarOutlined,
 } from '@ant-design/icons';
 import { useSession } from '../session/SessionContext';
 import {
-  useDailyRange, useSaveDay, useSurveyResponses, useWorkTypes,
+  useDailyRange, useSaveDay, useWorkTypes,
 } from '../api/queries';
 import { workloadApi } from '../api/endpoints';
 import { PageHead, StatusTag } from '../components/common';
+import { useTour } from '../components/SiteTour';
 import { TableSkeleton } from '../components/Skeletons';
 import { colors } from '../theme';
-import JournalTools from './workload/JournalTools';
+import JournalTools, { QuickFill } from './workload/JournalTools';
+import { suggestedTemplates } from './workload/schedule';
 import { dayStore, journalKey, readPreferences, writePreferences } from './workload/storage';
-import { displayDuration, entryData, PLACES, readDuration, recordToken, splitDuration, sumHours } from './workload/journal';
+import { displayDuration, entryData, lessonTime, sumRows, PLACES, readDuration, recordToken, splitDuration, sumHours } from './workload/journal';
 import './workload/journal.css';
+import DaySummary, { DaySurvey } from './workload/DaySummary';
 
 const DAY_TYPES = ['Учебный день', 'Выходной', 'Каникулы', 'Отпуск', 'Больничный', 'Другое'];
 const STEP = 0.25;
@@ -28,8 +31,9 @@ const rowKeyPrefix = Date.now().toString(36);
 let keySeq = 0;
 const newKey = () => globalThis.crypto?.randomUUID?.() ?? `row-${rowKeyPrefix}-${keySeq++}`;
 
-const newRow = ({ workTypeId, hours = 1, place = 'school', comment = '' } = {}) => ({
-  key: newKey(), workTypeId, ...splitDuration(hours), place, comment,
+const newRow = ({ workTypeId, hours, place = 'school', comment = '' } = {}) => ({
+  key: newKey(), workTypeId, place, comment,
+  ...(hours != null ? splitDuration(hours) : { hourText: '', minuteText: '' }),
 });
 
 const toEditor = (day, date) => ({
@@ -39,8 +43,6 @@ const toEditor = (day, date) => ({
     key: `saved-${entry.id}`, workTypeId: entry.work_type_id, ...splitDuration(entry.duration_hours), place: entry.location, comment: entry.comment ?? '',
   })),
 });
-
-const sumRows = (rows) => sumHours(rows.map((row) => readDuration(row) ?? 0));
 
 function groupTypes(workTypes, { favorites, recent }) {
   const active = workTypes.filter((type) => type.is_active);
@@ -61,7 +63,7 @@ function WeekStrip({ days, selected, today, onPick }) {
         {days.map(({ date, status }) => {
           const d = dayjs(date);
           const active = date === selected;
-          const statusLabel = status === 'completed' ? 'завершён' : status === 'draft' ? 'черновик' : status === 'not_started' ? 'не начат' : 'нет записи';
+          const statusLabel = status === 'local' ? 'правки в этой вкладке' : status === 'completed' ? 'завершён' : status === 'draft' ? 'черновик' : status === 'not_started' ? 'не начат' : 'нет записи';
           const label = `${d.format('dddd, D MMMM')}, ${statusLabel}`;
           return (
             <button
@@ -83,6 +85,7 @@ function WeekStrip({ days, selected, today, onPick }) {
       <div className="week-legend">
         <span><span className="dot dot--completed" />завершён</span>
         <span><span className="dot dot--draft" />черновик</span>
+        {days.some(({ status }) => status === 'local') && <span><span className="dot dot--local" />в этой вкладке</span>}
         <span><span className="dot dot--none" />нет записи</span>
       </div>
     </>
@@ -92,35 +95,93 @@ function WeekStrip({ days, selected, today, onPick }) {
 function DayFields({ dayType, onDayType, readOnly, totals }) {
   return (
     <>
-      <label className="journal-field journal-day-type">
+      {readOnly ? <div className="journal-day-type">{dayType}</div> : <label className="journal-field journal-day-type">
         Вид дня
-        <Select value={dayType} disabled={readOnly} options={DAY_TYPES.map((value) => ({ value, label: value }))} onChange={onDayType} />
-      </label>
+        <Select value={dayType} options={DAY_TYPES.map((value) => ({ value, label: value }))} onChange={onDayType} />
+      </label>}
       <div className="day-totals">
         <div><span>Всего</span><b className="journal-time">{displayDuration(totals.all)}</b></div>
         <div><span>В школе</span><b>{displayDuration(totals.school)}</b></div>
         <div><span>Дома</span><b>{displayDuration(totals.home)}</b></div>
+        {totals.other > 0 && <div><span>Другое</span><b>{displayDuration(totals.other)}</b></div>}
       </div>
     </>
   );
 }
 
-function HoursStepper({ row, disabled, onChange }) {
-  const value = readDuration(row);
-  if (disabled) return <b className="journal-time entry-duration">{displayDuration(value ?? 0)}</b>;
+function DayReview({ rows, workTypes, dayComment, total }) {
   return (
-    <div className="stepper entry-duration" role="group" aria-label="Длительность работы">
-      <Button type="text" icon={<MinusOutlined />} aria-label="Уменьшить на 15 минут" disabled={value == null || value <= STEP} onClick={() => onChange(splitDuration(value - STEP))} />
-      <Input aria-label="Часы" value={row.hourText} suffix="ч" inputMode="numeric" maxLength={2}
-        status={value == null ? 'warning' : undefined} onChange={(event) => onChange({ hourText: event.target.value })} />
-      <Input aria-label="Минуты" value={row.minuteText} suffix="мин" inputMode="decimal" maxLength={6}
-        status={value == null ? 'warning' : undefined} onChange={(event) => onChange({ minuteText: event.target.value })} />
-      <Button type="text" icon={<PlusOutlined />} aria-label="Увеличить на 15 минут" disabled={value == null || value > 24 - STEP} onClick={() => onChange(splitDuration(value + STEP))} />
+    <div className="journal-review">
+      {rows.length > 0 ? (
+        <ul>
+          {rows.map((row) => {
+            const type = workTypes.find((item) => item.id === row.workTypeId);
+            return (
+              <li key={row.key}>
+                <b>{type?.name ?? 'Архивная работа'}</b>
+                <span className="review-place">{PLACES.find((place) => place.value === row.place)?.label}</span>
+                <b className="journal-time">{displayDuration(readDuration(row))}</b>
+                {row.comment && <p>{row.comment}</p>}
+              </li>
+            );
+          })}
+        </ul>
+      ) : <p className="journal-muted">Работы не внесены.</p>}
+      <div className="review-total"><span>Итого за день</span><b>{displayDuration(total)}</b></div>
+      {dayComment && <div className="review-comment"><b>Комментарий к дню</b><p>{dayComment}</p></div>}
     </div>
   );
 }
 
-function EntryCard({ row, workTypes, options, favorite, readOnly, onChange, onWorkType, onFavorite, onRemove }) {
+function HoursStepper({ row, onChange, lessons }) {
+  const value = readDuration(row);
+  const byCount = lessons && row.lessonCount != null;
+  const manual = (patch) => onChange({ ...patch, lessonCount: null, lessonMinutes: null, previousTime: null });
+  const toggleLessons = () => {
+    if (byCount) manual(value == null ? row.previousTime : {});
+    else onChange({ ...lessonTime('', 45), previousTime: { hourText: row.hourText, minuteText: row.minuteText } });
+  };
+  return (
+    <div className="entry-duration">
+      {byCount ? (
+        <div className="lesson-fields">
+          <label>Уроков
+            <InputNumber aria-label="Количество уроков" min={1} max={1440} precision={0} placeholder="5"
+              value={row.lessonCount || null} onChange={(count) => onChange(lessonTime(count ?? '', row.lessonMinutes))} />
+          </label>
+          <span>×</span>
+          <label>Минут в уроке
+            <InputNumber aria-label="Минут в уроке" min={1} max={1440} precision={0} placeholder="45"
+              value={row.lessonMinutes || null} onChange={(minutes) => onChange(lessonTime(row.lessonCount, minutes ?? ''))} />
+          </label>
+        </div>
+      ) : (
+        <div className="stepper" role="group" aria-label="Длительность работы">
+          <Button type="text" icon={<MinusOutlined />} title="Минус 15 минут" aria-label="Уменьшить на 15 минут" disabled={value == null || value <= STEP} onClick={() => manual(splitDuration(value - STEP))} />
+          <Input aria-label="Часы" value={row.hourText} suffix="ч" placeholder="0" inputMode="numeric" maxLength={2}
+            onChange={(event) => manual({ hourText: event.target.value })} />
+          <Input aria-label="Минуты" value={row.minuteText} suffix="мин" placeholder="00" inputMode="decimal" maxLength={6}
+            onChange={(event) => manual({ minuteText: event.target.value })} />
+          <Button type="text" icon={<PlusOutlined />} title="Плюс 15 минут" aria-label="Увеличить на 15 минут" disabled={(value ?? 0) > 24 - STEP} onClick={() => manual(splitDuration((value ?? 0) + STEP))} />
+        </div>
+      )}
+      <div className="time-options">
+        {byCount ? <>
+          {[40, 45].map((min) => <Button key={min} size="small" aria-pressed={row.lessonMinutes === min}
+            onClick={() => onChange(lessonTime(row.lessonCount, min))}>{min} мин</Button>)}
+          {value && <b className="journal-time">{displayDuration(value)}</b>}
+        </> : [15, 30, 45, 60].map((min) => (
+          <Button key={min} size="small" aria-pressed={value === min / 60} onClick={() => manual(splitDuration(min / 60))}>{displayDuration(min / 60)}</Button>
+        ))}
+      </div>
+      {lessons && <Button type="link" size="small" onClick={toggleLessons}>
+        {byCount ? 'Ввести время вручную' : 'Указать число уроков'}
+      </Button>}
+    </div>
+  );
+}
+
+function EntryCard({ row, workTypes, options, favorite, openPicker, validate, onChange, onWorkType, onFavorite, onRemove }) {
   const [showComment, setShowComment] = useState(Boolean(row.comment));
   const wt = workTypes.find((w) => w.id === row.workTypeId);
   const needComment = wt?.requires_comment;
@@ -132,44 +193,46 @@ function EntryCard({ row, workTypes, options, favorite, readOnly, onChange, onWo
       <div className="entry-row">
         <Select
           aria-label="Вид работы"
+          virtual={false}
+          autoFocus={openPicker}
+          defaultOpen={openPicker}
+          status={validate && !row.workTypeId ? 'error' : undefined}
           value={row.workTypeId}
           options={visibleOptions}
-          disabled={readOnly}
           showSearch
           optionFilterProp="label"
           placeholder="Вид работы"
           onChange={onWorkType}
           className="entry-type"
         />
-        <HoursStepper row={row} disabled={readOnly} onChange={onChange} />
-        <Segmented aria-label="Где" options={PLACES} value={row.place} disabled={readOnly} onChange={(place) => onChange({ place })} className="entry-place" block />
-        {!readOnly && (
-          <div className="entry-actions">
-            {wt?.is_active && <Button type="text" icon={favorite ? <StarFilled /> : <StarOutlined />}
-              aria-label={favorite ? 'Убрать из избранных' : 'Добавить в избранные'} aria-pressed={favorite}
-              className={favorite ? 'icon-on' : undefined} onClick={onFavorite} />}
-            {!needComment && (
-              <Button
-                type="text"
-                icon={<MessageOutlined />}
-                aria-label="Комментарий к работе"
-                aria-pressed={showComment}
-                className={showComment ? 'icon-on' : undefined}
-                onClick={() => setShowComment(!showComment)}
-              />
-            )}
-            <Button type="text" icon={<DeleteOutlined />} aria-label="Удалить работу" onClick={onRemove} />
-          </div>
-        )}
+        <HoursStepper lessons={wt?.code === 'lessons'} row={row} onChange={onChange} />
+        <Segmented aria-label="Где" options={PLACES} value={row.place} onChange={(place) => onChange({ place })} className="entry-place" block />
+        <div className="entry-actions">
+          {wt?.is_active && <Button type="text" icon={favorite ? <StarFilled /> : <StarOutlined />}
+            aria-label={favorite ? 'Убрать из избранных' : 'Добавить в избранные'} aria-pressed={favorite}
+            className={favorite ? 'icon-on' : undefined} onClick={onFavorite} />}
+          {!needComment && (
+            <Button
+              type="text"
+              icon={<MessageOutlined />}
+              aria-label="Комментарий к работе"
+              aria-pressed={showComment}
+              className={showComment ? 'icon-on' : undefined}
+              onClick={() => setShowComment(!showComment)}
+            />
+          )}
+          <Button type="text" icon={<DeleteOutlined />} aria-label="Удалить работу" onClick={onRemove} />
+        </div>
       </div>
-      {(showComment || needComment || (readOnly && row.comment)) && (
+      {validate && !row.workTypeId && <span className="entry-error">Выберите вид работы</span>}
+      {validate && readDuration(row) == null && <span className="entry-error">Укажите время работы больше нуля и до 24 часов</span>}
+      {(showComment || needComment) && (
         <Input
           aria-label="Комментарий к работе"
           value={row.comment}
           maxLength={3000}
-          disabled={readOnly}
           placeholder={needComment ? 'Что делали — обязательно' : 'Комментарий'}
-          status={needComment && !row.comment.trim() && !readOnly ? 'warning' : undefined}
+          status={needComment && !row.comment.trim() ? 'warning' : undefined}
           onChange={(e) => onChange({ comment: e.target.value })}
         />
       )}
@@ -213,28 +276,6 @@ function WeekSummary({ days, items, summary, selected }) {
   );
 }
 
-function TodaySurvey({ schoolId, today }) {
-  const q = useSurveyResponses(schoolId, { dateFrom: today, dateTo: today, surveyCode: 'daily_checkin', pageSize: 5 });
-  const r = q.data?.items.find((x) => ['draft', 'approved'].includes(x.status));
-  const state = r?.status === 'approved' ? 'done' : r ? 'draft' : 'none';
-  return (
-    <Card size="small" className={`today-survey today-survey--${state}`}>
-      {q.isPending ? <Skeleton active title={false} paragraph={{ rows: 2 }} /> : (
-        <div className="today-survey-body">
-          {state === 'done' && <CheckCircleFilled className="today-survey-icon" aria-hidden />}
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <b>{state === 'done' ? 'Анкета за сегодня отправлена' : state === 'draft' ? 'Анкета за сегодня — черновик' : 'Как вы сегодня?'}</b>
-            <div className="muted">{state === 'done' ? 'Спасибо за ответы!' : 'Ежедневная анкета, около 2 минут.'}</div>
-          </div>
-          <Link to={state === 'done' ? `/history/${r.id}` : '/my/surveys'}>
-            <Button type={state === 'done' ? 'default' : 'primary'}>{state === 'done' ? 'Ответы' : state === 'draft' ? 'Дописать' : 'Заполнить'}</Button>
-          </Link>
-        </div>
-      )}
-    </Card>
-  );
-}
-
 function sameEntries(a, b) {
   const order = (entries) => entries.map((entry) => JSON.stringify([
     entry.work_type_id, entry.duration_hours, entry.location, entry.comment ?? null,
@@ -242,16 +283,24 @@ function sameEntries(a, b) {
   return JSON.stringify(order(a)) === JSON.stringify(order(b));
 }
 
-function WorkloadDay({ startedOn, userId, schoolId, teacherId, date, today, pickDate }) {
+function WorkloadDay({ startedOn, archived, userId, schoolId, teacherId, date, today, pickDate }) {
   const { message, modal } = App.useApp();
-  const key = journalKey('day', userId, schoolId, teacherId, date);
+  const storeFor = (value) => dayStore(journalKey('day', userId, schoolId, teacherId, value));
   const preferencesKey = journalKey('preferences', userId, schoolId);
-  const store = dayStore(key);
-  const { draft, saving, stored, confirmed } = useSyncExternalStore(store.subscribe, store.snapshot);
+  const store = storeFor(date);
+  const { draft: localDraft, restored, saving, stored, confirmed } = useSyncExternalStore(store.subscribe, store.snapshot);
   const [preferences, setPreferences] = useState(() => readPreferences(preferencesKey));
   const [editingComplete, setEditingComplete] = useState(false);
+  const [openKey, setOpenKey] = useState(null);
+  const [validate, setValidate] = useState(false);
+  const [removed, setRemoved] = useState(null);
+  useEffect(() => {
+    if (!removed) return;
+    const timer = setTimeout(() => setRemoved(null), 7000);
+    return () => clearTimeout(timer);
+  }, [removed]);
   const [tool, setTool] = useState(null);
-  const [conflict, setConflict] = useState(null);
+  const [saveConflict, setConflict] = useState(null);
   const mounted = useRef(false);
 
   const weekStart = dayjs(date).startOf('isoWeek');
@@ -266,7 +315,11 @@ function WorkloadDay({ startedOn, userId, schoolId, teacherId, date, today, pick
   const status = day?.actual?.status;
   const isFuture = date > today;
   const beforeTransfer = startedOn && date < startedOn;
-  const readOnly = beforeTransfer || isFuture || (status === 'completed' && !editingComplete && !draft);
+  const blocked = archived || beforeTransfer || isFuture;
+  const draft = blocked ? null : localDraft;
+  const conflict = saveConflict ?? (draft && day !== undefined && !saving && draft.base !== recordToken(day) ? { day } : null);
+  const touring = useTour()?.active;
+  const readOnly = blocked || (status === 'completed' && !editingComplete && !draft && !touring);
   const loading = (day === undefined && !draft) || workTypesQ.isPending;
   const editor = draft?.editor ?? toEditor(day, date);
   const { rows, dayType, dayComment } = editor;
@@ -274,27 +327,24 @@ function WorkloadDay({ startedOn, userId, schoolId, teacherId, date, today, pick
     all: sumRows(rows),
     school: sumRows(rows.filter((row) => row.place === 'school')),
     home: sumRows(rows.filter((row) => row.place === 'home')),
+    other: sumRows(rows.filter((row) => row.place === 'other')),
   };
   const grouped = useMemo(() => groupTypes(workTypes, preferences), [workTypes, preferences]);
+  const suggestions = suggestedTemplates(preferences.templates, date);
+  const occupied = (value) => {
+    const state = storeFor(value).snapshot();
+    return Boolean(state.draft || state.saving || state.confirmed?.record);
+  };
   const strip = Array.from({ length: 7 }, (_, index) => {
     const dayKey = fmtDate(weekStart.add(index, 'day'));
-    return { date: dayKey, status: dayKey === date ? status : week.data?.items.find((item) => item.work_date === dayKey)?.actual?.status };
+    const local = !archived && dayKey <= today && !(startedOn && dayKey < startedOn) && storeFor(dayKey).snapshot().draft;
+    return { date: dayKey, status: local ? 'local' : dayKey === date ? status : week.data?.items.find((item) => item.work_date === dayKey)?.actual?.status };
   });
 
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const needsUnloadWarning = Boolean(draft || saving);
-  useEffect(() => {
-    if (!needsUnloadWarning) return;
-    const warn = (event) => {
-      event.preventDefault();
-      event.returnValue = true;
-    };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [needsUnloadWarning]);
 
   const touch = (update) => {
     const current = store.snapshot().draft;
@@ -325,10 +375,49 @@ function WorkloadDay({ startedOn, userId, schoolId, teacherId, date, today, pick
     ...value, favorites: value.favorites.includes(id) ? value.favorites.filter((favorite) => favorite !== id) : [...value.favorites, id],
   }));
 
+  const shortcuts = [...new Set([
+    ...preferences.favorites, ...preferences.recent,
+    ...['lessons', 'grading', 'preparation', 'documentation'].map((code) => workTypes.find((w) => w.code === code)?.id),
+  ])].map((id) => workTypes.find((w) => w.id === id && w.is_active)).filter(Boolean).slice(0, 4);
+
+  const addRow = (type) => {
+    const row = newRow({ workTypeId: type?.id });
+    if (type?.code === 'lessons') Object.assign(row, lessonTime('', 45));
+    if (type) remember([type.id]);
+    setOpenKey(type ? null : row.key);
+    touch((value) => ({ ...value, rows: [...value.rows, row] }));
+  };
+
+  const undoRemoval = () => {
+    touch((value) => {
+      const restored = [...value.rows];
+      restored.splice(removed.index, 0, removed.row);
+      return { ...value, rows: restored };
+    });
+    setRemoved(null);
+  };
+
   const applyWorks = (entries, mode) => {
+    if (mode === 'replace') setRemoved(null);
     const additions = entries.map(newRow);
     touch((value) => ({ ...value, rows: mode === 'replace' ? additions : [...value.rows, ...additions] }));
     remember(additions.map((row) => row.workTypeId));
+  };
+
+  const repeatWeek = (days) => {
+    if (blocked || touring || days.some((item) => occupied(item.date))) return;
+    for (const item of days) {
+      const value = { ...toEditor(null, item.date), rows: item.rows.map(newRow) };
+      storeFor(item.date).update({ draft: { base: null, editor: value, revision: 1 } });
+    }
+    setTool(null);
+    week.refetch();
+    if (days.some((item) => !storeFor(item.date).snapshot().stored)) {
+      message.warning('Часть черновиков доступна только до перезагрузки. Сохраните каждый день отдельно.');
+    } else {
+      message.success('Черновики отмечены в календаре. Проверьте и сохраните каждый день отдельно.');
+    }
+    if (!days.some((item) => item.date === date)) pickDate(days[0].date);
   };
 
   const entries = rows.map(entryData);
@@ -337,21 +426,22 @@ function WorkloadDay({ startedOn, userId, schoolId, teacherId, date, today, pick
   const missingComment = rows.some((row) => workTypes.find((type) => type.id === row.workTypeId)?.requires_comment && !row.comment.trim());
   const inactiveType = entries.some((entry) => !workTypes.some((type) => type.is_active && type.id === entry.work_type_id));
   const templateIssue = !rows.length || inactiveType || invalidDuration || totals.all > 24
-    ? 'Для шаблона добавьте работы с активными видами и допустимой длительностью.' : null;
+    ? 'Для сохранения шаблона заполните вид работы и время в каждой строке.' : null;
 
-  const addTemplate = (name) => {
+  const addTemplate = (name, weekdays) => {
     const template = {
       id: newKey(),
-      name,
+      name, weekdays,
       rows: entries.map((entry) => ({ workTypeId: entry.work_type_id, hours: entry.duration_hours, place: entry.location })),
     };
     savePreferences((value) => ({ ...value, templates: [...value.templates, template] }));
   };
 
   const submit = async (complete) => {
-    if (store.snapshot().saving || day === undefined || conflict || readOnly) return;
+    if (store.snapshot().saving || day === undefined || conflict || readOnly || touring) return;
+    setValidate(true);
     if (missingWorkType) { message.warning('Выберите вид работы в каждой строке'); return; }
-    if (invalidDuration) { message.warning('Проверьте часы и минуты. Минут должно быть меньше 60, длительность работы — от 0 до 24 часов'); return; }
+    if (invalidDuration) { message.warning('Проверьте длительность каждой работы. В ручном вводе минут должно быть меньше 60.'); return; }
     if (missingComment) { message.warning('Добавьте обязательные комментарии к работам'); return; }
     if (totals.all > 24) { message.warning('За день не может быть больше 24 часов'); return; }
     if (complete && !rows.length && dayType === 'Учебный день') { message.warning('Добавьте хотя бы одну работу или поменяйте вид дня'); return; }
@@ -359,6 +449,7 @@ function WorkloadDay({ startedOn, userId, schoolId, teacherId, date, today, pick
     const base = draft ? draft.base : recordToken(day);
     const revision = draft?.revision;
     const nextStatus = complete ? 'completed' : 'draft';
+    setRemoved(null);
     store.update({ saving: nextStatus });
     try {
       const latest = await workloadApi.daily(schoolId, { dateFrom: date, dateTo: date, teacherId });
@@ -390,6 +481,7 @@ function WorkloadDay({ startedOn, userId, schoolId, teacherId, date, today, pick
         draft: !current || current.revision === revision ? null : { ...current, base: recordToken(result) },
       });
       if (mounted.current) {
+        setValidate(false);
         setEditingComplete(false);
         message.success(complete ? status === 'completed' ? 'Правки сохранены' : 'День завершён' : 'Черновик сохранён');
       }
@@ -406,6 +498,7 @@ function WorkloadDay({ startedOn, userId, schoolId, teacherId, date, today, pick
       confirmed: { previous: recordToken(queried), record: conflict.day },
       draft: keepChanges && draft ? { ...draft, base: newBase } : null,
     });
+    setRemoved(null);
     setConflict(null);
   };
 
@@ -419,40 +512,88 @@ function WorkloadDay({ startedOn, userId, schoolId, teacherId, date, today, pick
       if (store.snapshot().saving || store.snapshot().draft !== draft) return;
       if (conflict) resolveConflict(false);
       else store.update({ draft: null });
+      setRemoved(null);
+      setValidate(false);
       setEditingComplete(false);
     },
   });
 
-  const dayStatus = status ? <StatusTag status={status} /> : <span className="journal-muted">Нет записи</span>;
+  const copyTo = (target) => {
+    if (!mounted.current || occupied(target)) return;
+    const destination = storeFor(target);
+    destination.update({
+      draft: {
+        base: null, revision: 1,
+        editor: { ...toEditor(null, target), rows: rows.map((row) => ({ ...row, key: newKey() })) },
+      },
+    });
+    if (!destination.snapshot().stored) message.warning('Черновик доступен только до перезагрузки страницы.');
+    else message.success('Работы скопированы в черновик. Проверьте их перед сохранением.');
+    pickDate(target);
+  };
+
+  const dayStatus = saving ? <span>Сохраняем…</span>
+    : draft ? <b className="journal-time">{stored ? 'В этой вкладке' : 'Не сохранено'}</b>
+    : editingComplete ? <span>Редактирование</span>
+    : status === 'draft' ? <span>Черновик сохранён</span>
+    : status ? <StatusTag status={status} /> : <span className="journal-muted">Нет записи</span>;
   const dayFields = <DayFields dayType={dayType} readOnly={readOnly} totals={totals}
     onDayType={(value) => touch((current) => ({ ...current, dayType: value }))} />;
 
+  const completed = !loading && !blocked && readOnly && !week.isError && !workTypesQ.isError;
+  const calendar = (
+    <Card size="small" className="journal-card journal-calendar">
+      <div className="date-nav">
+        <Button type="text" icon={<LeftOutlined />} aria-label="Предыдущая неделя" onClick={() => pickDate(fmtDate(dayjs(date).subtract(1, 'week')))} />
+        <DatePicker value={dayjs(date)} onChange={(value) => value && pickDate(fmtDate(value))} format="D MMMM YYYY"
+          allowClear={false} variant="borderless" inputReadOnly suffixIcon={null} className="date-nav-picker" aria-label="Выбрать дату" />
+        <Button type="text" icon={<RightOutlined />} aria-label="Следующая неделя" onClick={() => pickDate(fmtDate(dayjs(date).add(1, 'week')))} />
+      </div>
+      {!weekReady && week.isFetching ? <Skeleton.Input active block style={{ height: 56 }} /> : <WeekStrip days={strip} selected={date} today={today} onPick={pickDate} />}
+      {!loading && !completed && (
+        <details className="journal-compact-summary">
+          <summary>
+            <span>{dayType} · <b className="journal-time">{displayDuration(totals.all)}</b></span>
+            {dayStatus}
+            <DownOutlined aria-hidden />
+          </summary>
+          <div className="journal-compact-fields">{dayFields}</div>
+        </details>
+      )}
+    </Card>
+  );
+  const back = <Link className="journal-back" to="/overview"><ArrowLeftOutlined /> К обзору</Link>;
+  const graph = weekReady && <WeekSummary days={strip} items={week.data.items} summary={week.data.summary} selected={date} />;
+  if (loading && !week.isError && !workTypesQ.isError) {
+    return (
+      <div className="page page--work journal" aria-busy="true">
+        <PageHead title="Моя нагрузка" extra={back} />
+        <Card><TableSkeleton rows={6} /></Card>
+      </div>
+    );
+  }
+  if (completed) {
+    return (
+      <div className="page page--work journal journal-completed">
+        <PageHead title="Моя нагрузка" extra={back} />
+        {calendar}
+        <DaySummary {...{ rows, dayType, dayComment, totals, workTypes, schoolId, teacherId, date, today, startedOn, occupied }}
+          onCopy={copyTo} onEdit={(comment) => {
+            setEditingComplete(true);
+            if (comment) requestAnimationFrame(() => document.getElementById('day-comment')?.focus());
+          }} />
+        {graph}
+      </div>
+    );
+  }
+
   return (
     <div className={`page page--work journal${!readOnly && !loading ? ' page--with-footer' : ''}`}>
-      <PageHead title="Моя нагрузка" sub="Сколько времени фактически заняла каждая работа" />
+      <PageHead title="Моя нагрузка" sub="Сколько времени фактически заняла каждая работа" extra={back} />
       <div className="work-grid">
         <div className="work-left">
-          <Card size="small" className="journal-card journal-calendar">
-            <div className="date-nav">
-              <Button type="text" icon={<LeftOutlined />} aria-label="Предыдущая неделя" onClick={() => pickDate(fmtDate(dayjs(date).subtract(1, 'week')))} />
-              <DatePicker value={dayjs(date)} onChange={(value) => value && pickDate(fmtDate(value))} format="D MMMM YYYY"
-                allowClear={false} variant="borderless" inputReadOnly suffixIcon={null} className="date-nav-picker" aria-label="Выбрать дату" />
-              <Button type="text" icon={<RightOutlined />} aria-label="Следующая неделя" onClick={() => pickDate(fmtDate(dayjs(date).add(1, 'week')))} />
-            </div>
-            {!weekReady && week.isFetching ? <Skeleton.Input active block style={{ height: 56 }} /> : <WeekStrip days={strip} selected={date} today={today} onPick={pickDate} />}
-            {!loading && (
-              <details className="journal-compact-summary">
-                <summary>
-                  <span>Итого <b className="journal-time">{displayDuration(totals.all)}</b></span>
-                  {dayStatus}
-                  <DownOutlined aria-hidden />
-                </summary>
-                <div className="journal-compact-fields">{dayFields}</div>
-              </details>
-            )}
-          </Card>
+          {calendar}
 
-          {loading && !week.isError && !workTypesQ.isError && <Card><TableSkeleton rows={6} /></Card>}
           {week.isError && <Alert className="journal-card" type="error" showIcon message="Не удалось загрузить журнал"
             action={<Button onClick={() => week.refetch()}>Повторить</Button>} />}
           {workTypesQ.isError && <Alert className="journal-card" type="error" showIcon message="Не удалось загрузить виды работ"
@@ -470,99 +611,119 @@ function WorkloadDay({ startedOn, userId, schoolId, teacherId, date, today, pick
 
         {!loading && (
           <div className="work-right">
+            {archived && <Alert className="journal-card" type="info" message="Архив школы доступен только для просмотра." />}
             {beforeTransfer && <Alert className="journal-card" type="info" message="Дата до начала текущего периода работы. Доступен только просмотр." />}
             {isFuture && <Alert className="journal-card" type="info" showIcon message="День можно заполнить, когда он наступит." />}
+            {draft && restored && !conflict && <Alert className="journal-card" showIcon type="info" message="Восстановили правки из этой вкладки. Проверьте их перед сохранением." />}
             {conflict && (
               <Alert className="journal-card" type="warning" showIcon message="Журнал на сервере изменился" description={(
                 <div className="journal-conflict">
                   <p>{conflict.day
-                    ? `Серверная версия: ${displayDuration(conflict.day.actual.total_hours)} за день`
+                    ? `В журнале на сервере — ${conflict.day.day_type ?? 'вид дня не указан'}.`
                     : 'На сервере пока нет записи за этот день.'}</p>
-                  {conflict.day?.actual.entries.length > 0 && (
-                    <ul className="journal-tool-list">
-                      {conflict.day.actual.entries.map((entry) => (
-                        <li key={entry.id}><span>{workTypes.find((type) => type.id === entry.work_type_id)?.name ?? 'Архивная работа'}</span><b>{displayDuration(entry.duration_hours)}</b></li>
-                      ))}
-                    </ul>
-                  )}
-                  {conflict.day?.actual.comment && <p>{conflict.day.actual.comment}</p>}
+                  {conflict.day && <DayReview {...toEditor(conflict.day, date)} workTypes={workTypes} total={conflict.day.actual.total_hours} />}
                   <div className="journal-dialog-actions">
-                    <Button onClick={() => resolveConflict(false)}>Открыть серверную версию</Button>
+                    <Button onClick={discardDraft}>Открыть серверную версию</Button>
                     <Button onClick={() => resolveConflict(true)}>Оставить мой черновик</Button>
                   </div>
                 </div>
               )} />
             )}
             <div className="entries-head">
-              <h2>Что делали</h2>
-              {!beforeTransfer && !isFuture && readOnly && <Button icon={<EditOutlined />} onClick={() => setEditingComplete(true)}>Изменить</Button>}
+              <h2>Работы за день</h2>
+              {!readOnly && <Button className="journal-quick-fill" icon={<ThunderboltOutlined />} onClick={() => setTool({ kind: 'menu' })}>
+                Быстрое заполнение
+              </Button>}
+              {editingComplete && !draft && <Button type="link" onClick={() => setEditingComplete(false)}>Отмена</Button>}
               {draft && !readOnly && !conflict && day !== undefined && <Button type="link" disabled={Boolean(saving)} onClick={discardDraft}>Сбросить правки</Button>}
             </div>
-            {!readOnly && (
-              <div className="journal-shortcuts" role="group" aria-label="Заполнение журнала">
-                <Button icon={<CopyOutlined />} aria-label="Скопировать день" onClick={() => setTool('copy')}>
-                  <span className="journal-tool-wide">Скопировать день</span><span className="journal-tool-compact">Копия дня</span>
-                </Button>
-                <Button icon={<UnorderedListOutlined />} onClick={() => setTool('templates')}>Шаблоны</Button>
-                <Button icon={<AudioOutlined />} aria-label="Записать фразой" onClick={() => setTool('phrase')}>
-                  <span className="journal-tool-wide">Записать фразой</span><span className="journal-tool-compact">По фразе</span>
-                </Button>
+            {readOnly ? <DayReview rows={rows} workTypes={workTypes} dayComment={dayComment} total={totals.all} /> : <>
+              {!rows.length && (
+                <div className="journal-empty">
+                  {suggestions.length > 0 && <div className="journal-quick">
+                    <span className="journal-muted">По расписанию</span>
+                    {suggestions.map((template) => <Button key={template.id} icon={<StarFilled />}
+                      onClick={() => setTool({ kind: 'templates', initialRows: template.rows })}>{template.name}</Button>)}
+                  </div>}
+                  <Button type="primary" icon={<PlusOutlined />} onClick={() => addRow()}>Добавить первую работу</Button>
+                  <div className="journal-quick">
+                    {shortcuts.map((type) => <Button key={type.id} onClick={() => addRow(type)}>{type.name}</Button>)}
+                  </div>
+                  <details>
+                    <summary>Как заполнить день?</summary>
+                    <p>Пять уроков по 45 минут в школе — 3 ч 45 мин. Если дома проверяли тетради ещё 30 минут, добавьте «Проверку работ» отдельной строкой. Итого за день получится 4 ч 15 мин.</p>
+                    <p>В выходной без работы просто выберите вид дня «Выходной» и завершите день.</p>
+                  </details>
+                </div>
+              )}
+              <div className="entries">
+                {rows.map((row, index) => (
+                  <EntryCard validate={validate} openPicker={row.key === openKey} key={row.key} row={row} workTypes={workTypes} options={grouped}
+                    favorite={preferences.favorites.includes(row.workTypeId)}
+                    onChange={(patch) => changeRow(row.key, patch)}
+                    onWorkType={(id) => {
+                      setOpenKey(null);
+                      const useLessons = workTypes.find((w) => w.id === id)?.code === 'lessons' && !readDuration(row);
+                      changeRow(row.key, { workTypeId: id, ...(useLessons ? lessonTime('', 45) : { lessonCount: null, lessonMinutes: null }) });
+                      remember([id]);
+                    }}
+                    onFavorite={() => toggleFavorite(row.workTypeId)}
+                    onRemove={() => {
+                      setOpenKey(null);
+                      setRemoved({ index, row });
+                      touch((value) => ({ ...value, rows: value.rows.filter((entry) => entry.key !== row.key) }));
+                    }} />
+                ))}
               </div>
-            )}
-            {!rows.length && <p className="journal-muted">{readOnly ? 'Работы не внесены.' : 'Добавьте работу или перенесите работы из другого дня.'}</p>}
-            <div className="entries">
-              {rows.map((row) => (
-                <EntryCard key={row.key} row={row} workTypes={workTypes} options={grouped} readOnly={readOnly}
-                  favorite={preferences.favorites.includes(row.workTypeId)}
-                  onChange={(patch) => changeRow(row.key, patch)}
-                  onWorkType={(id) => { changeRow(row.key, { workTypeId: id }); remember([id]); }}
-                  onFavorite={() => toggleFavorite(row.workTypeId)}
-                  onRemove={() => touch((value) => ({ ...value, rows: value.rows.filter((entry) => entry.key !== row.key) }))} />
-              ))}
-            </div>
-            {!readOnly && (
-              <Button block icon={<PlusOutlined />} className="btn-dashed-primary journal-add"
-                onClick={() => touch((value) => ({ ...value, rows: [...value.rows, newRow()] }))}>
-                Добавить работу
-              </Button>
-            )}
-            <div className="day-note">
-              <label htmlFor="day-comment" className="day-note-head">
-                <MessageOutlined aria-hidden />
-                <span><b>Как прошёл день?</b><span>Что отняло больше всего сил, что помешало или помогло. Необязательно.</span></span>
-              </label>
-              <Input.TextArea id="day-comment" autoSize={{ minRows: 3, maxRows: 10 }} maxLength={3000} showCount={!readOnly}
-                disabled={readOnly} value={dayComment} placeholder={readOnly ? 'Без комментария' : 'Например, три контрольные подряд'}
-                onChange={(event) => touch((value) => ({ ...value, dayComment: event.target.value }))} />
-            </div>
-            <p className="journal-muted">Длительность в астрономических часах. За день — до 24 ч.</p>
-            {!readOnly && (
+              {rows.length > 0 && (
+                <Button block icon={<PlusOutlined />} className="btn-dashed-primary journal-add"
+                  onClick={() => addRow()}>
+                  Добавить работу
+                </Button>
+              )}
+              <div className="day-note">
+                <label htmlFor="day-comment" className="day-note-head">
+                  <MessageOutlined aria-hidden />
+                  <span><b>Как прошёл день?</b><span>Что отняло больше всего сил, что помешало или помогло. Необязательно.</span></span>
+                </label>
+                <Input.TextArea id="day-comment" autoSize={{ minRows: 2, maxRows: 10 }} maxLength={3000} showCount
+                  value={dayComment} placeholder="Например, три контрольные подряд"
+                  onChange={(event) => touch((value) => ({ ...value, dayComment: event.target.value }))} />
+              </div>
+              <p className="journal-muted">За день можно записать до 24 ч. После завершения запись можно исправить через «Изменить день».</p>
               <div className="sticky-footer journal-footer">
+                {removed && <div className="journal-undo" role="status">Работа удалена <Button type="link" onClick={undoRemoval}>Вернуть</Button></div>}
                 <div className="sticky-footer-inner">
                   <span className="journal-save-status" role="status">
-                    {saving ? 'Сохраняем…' : draft ? stored ? 'Правки в этой вкладке до закрытия или выхода' : 'Правки в памяти до перезагрузки' : <><span>Итого </span><b className="journal-time">{displayDuration(totals.all)}</b></>}
+                    Итого <b className="journal-time">{displayDuration(totals.all)}</b>
+                    {saving ? ' · Сохраняем…' : draft && (stored ? ' · Правки до закрытия вкладки или выхода' : ' · Правки только до перезагрузки')}
                   </span>
                   <div className="sticky-footer-btns">
                     {status !== 'completed' && <Button loading={saving === 'draft'} disabled={Boolean(saving || conflict) || day === undefined} onClick={() => submit(false)}>Сохранить черновик</Button>}
-                    <Button type="primary" loading={saving === 'completed'} disabled={Boolean(saving || conflict) || day === undefined} onClick={() => submit(true)}>
+                    <Button type="primary" loading={saving === 'completed'} disabled={Boolean(saving || conflict || (!rows.length && dayType === 'Учебный день')) || day === undefined} onClick={() => submit(true)}>
                       {status === 'completed' ? 'Сохранить правки' : 'Завершить день'}
                     </Button>
                   </div>
                 </div>
               </div>
-            )}
+            </>}
           </div>
         )}
 
         <div className="work-extra">
-          {weekReady && <WeekSummary days={strip} items={week.data.items} summary={week.data.summary} selected={date} />}
-          <TodaySurvey schoolId={schoolId} today={today} />
+          {graph}
+          {!blocked && <DaySurvey {...{ schoolId, teacherId, date, today }} />}
         </div>
       </div>
-      {tool && !readOnly && (
-        <JournalTools key={tool} kind={tool} onClose={() => setTool(null)} date={date} today={today} schoolId={schoolId} teacherId={teacherId}
-          workTypes={workTypes} existingRows={rows.length} existingHours={totals.all} existingInvalid={invalidDuration} onApply={applyWorks}
+      {tool?.kind === 'menu' && !readOnly && <QuickFill onPick={(kind) => setTool({ kind })} onClose={() => setTool(null)} />}
+      {tool && tool.kind !== 'menu' && !readOnly && (
+        <JournalTools key={tool.kind} {...tool} onClose={() => setTool(null)} date={date} today={today} schoolId={schoolId} teacherId={teacherId}
+          startedOn={startedOn} occupied={occupied} onRepeat={repeatWeek}
+          workTypes={workTypes} existingRows={rows.length} existingHours={totals.all} existingInvalid={invalidDuration || missingWorkType} onApply={applyWorks}
           templates={preferences.templates} templateIssue={templateIssue} onAdd={addTemplate}
+          onSchedule={(id, weekdays) => savePreferences((value) => ({
+            ...value, templates: value.templates.map((template) => template.id === id ? { ...template, weekdays } : template),
+          }))}
           onRemove={(id) => savePreferences((value) => ({ ...value, templates: value.templates.filter((template) => template.id !== id) }))} />
       )}
     </div>
@@ -593,6 +754,6 @@ export default function MyWorkload() {
     );
   }
 
-  return <WorkloadDay startedOn={school.started_on} key={journalKey(user.id, school.id, teacherId, date)} userId={user.id} schoolId={school.id} teacherId={teacherId}
+  return <WorkloadDay startedOn={school.started_on} archived={school.archived} key={journalKey(user.id, school.id, teacherId, date)} userId={user.id} schoolId={school.id} teacherId={teacherId}
     date={date} today={today} pickDate={pickDate} />;
 }

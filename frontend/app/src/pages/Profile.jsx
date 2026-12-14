@@ -1,8 +1,10 @@
 import { Alert, Button, Card, Form, Switch } from 'antd';
+import { Link } from 'react-router-dom';
 import { LogoutOutlined } from '@ant-design/icons';
 import { usePreferences } from '../Preferences';
 import { useSession } from '../session/SessionContext';
 import { PageHead } from '../components/common';
+import TeacherGuide from '../components/TeacherGuide';
 
 export default function Profile() {
   const { user, roleLabel, schools, logout, role } = useSession();
@@ -17,7 +19,7 @@ export default function Profile() {
           <dt>Школы</dt><dd>{schools.map((s) => s.name).join(', ') || 'Пока нет школ'}</dd>
         </dl>
       </Card>
-      <Card title="Настройки на этом устройстве">
+      <Card className="profile-settings" title="Настройки на этом устройстве">
         <Form layout="vertical">
           <Form.Item label="Тёмная тема" htmlFor="dark-mode">
             <Switch id="dark-mode" checked={Boolean(settings.dark)} onChange={(dark) => update({ dark })} />
@@ -32,6 +34,10 @@ export default function Profile() {
           )}
         </Form>
         {!stored && <Alert type="warning" message="Настройки действуют до перезагрузки страницы. Браузер отключил хранилище." />}
+      </Card>
+      <Card title="Помощь">
+        <TeacherGuide />
+        <Link to="/help">Все инструкции по разделам</Link>
       </Card>
       <Button onClick={logout} icon={<LogoutOutlined />}>Выйти из аккаунта</Button>
     </div>

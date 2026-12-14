@@ -99,10 +99,10 @@ export function useUserAccess(userId) {
   return { roles, memberships, grant, revoke, addMember, removeMember };
 }
 
-export const useUsers = ({ enabled = true } = {}) => useQuery({
+export const useUsers = ({ enabled = false } = {}) => useQuery({
   queryKey: ['users'],
   queryFn: ({ signal }) => usersApi.list({ signal }),
-  enabled,
+  enabled: Boolean(enabled),
   staleTime: 30_000,
 });
 

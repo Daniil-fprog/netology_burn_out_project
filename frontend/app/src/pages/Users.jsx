@@ -5,9 +5,9 @@ import dayjs from 'dayjs';
 import { useSession, ROLE_LABELS } from '../session/SessionContext';
 import { useSchoolAdmin, useSchools, useUserAccess, useUsers } from '../api/queries';
 import { PageHead } from '../components/common';
-import SearchInput from '../components/SearchInput';
-import { DirectoryResults } from './DirectoryPrimitives';
-import { matchesDirectorySearch, useProfileIndex } from './directoryData';
+import AccountList from './AccountList';
+import { accessState, needsSetup } from './accessState';
+import { useProfileIndex } from './directoryData';
 
 function ProfileStatus({ profile, profilesResolved, schoolById }) {
   if (profile) {
@@ -32,6 +32,7 @@ function AccessCard({ user, schools, profiles, profilesResolved }) {
   const { user: me } = useSession();
   const { roles, memberships, grant, revoke, addMember, removeMember } = useUserAccess(user.id);
   const { createTeacher } = useSchoolAdmin();
+  const [current, setCurrent] = useState(null);
   const [role, setRole] = useState();
   const [schoolId, setSchoolId] = useState();
   const busy = [grant, revoke, addMember, removeMember, createTeacher].some((m) => m.isPending);
@@ -40,12 +41,16 @@ function AccessCard({ user, schools, profiles, profilesResolved }) {
   const availableSchools = schools.filter((s) => !memberships.data?.includes(s.id));
   const admin = roles.data?.includes('system_admin');
   const teacher = roles.data?.includes('teacher');
+  const state = accessState(user, roles.data, memberships.data, profilesResolved ? profiles : undefined);
+  const step = (current === 'profile' && !teacher && !profiles.length ? null : current) ?? (needsSetup(state) ? state.key : 'role');
+  const steps = [['role', 'Роль'], ['school', 'Школа'], ...(teacher || profiles.length ? [['profile', 'Профиль']] : [])];
   const rowStyle = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 };
 
-  const save = async (mutation, value, text, reset) => {
+  const save = async (mutation, value, text, reset, next) => {
     try {
       await mutation.mutateAsync(value);
       reset?.(undefined);
+      if (next) setCurrent(next);
       message.success(text);
     } catch (e) {
       message.error(e.message);
@@ -74,7 +79,12 @@ function AccessCard({ user, schools, profiles, profilesResolved }) {
 
   return (
     <section aria-label="Доступ пользователя">
-      <div className="side-card-section">
+      <div className="access-steps" aria-label="Настройка доступа">
+        {steps.map(([key, label], i) => <button key={key} type="button" disabled={busy} aria-pressed={step === key}
+          onClick={() => setCurrent(key)}>{i + 1}. {label}</button>)}
+      </div>
+      <p className="directory-helper">{needsSetup(state) ? state.label + '. ' : ''}Каждый шаг сохраняется отдельно.</p>
+      <div className="side-card-section" hidden={step !== 'role'}>
         <div className="side-field-label">Назначенные роли</div>
         {roles.isPending ? 'Загрузка…' : roles.isError ? (
           <Alert type="error" message={roles.error.message} action={<Button onClick={() => roles.refetch()}>Повторить</Button>} />
@@ -106,13 +116,13 @@ function AccessCard({ user, schools, profiles, profilesResolved }) {
               </div>
             )}
             <Button type="primary" disabled={busy || !availableRoles.includes(role)} loading={grant.isPending}
-              onClick={() => save(grant, role, 'Роль назначена', setRole)}>Назначить роль</Button>
+              onClick={() => save(grant, role, 'Роль назначена', setRole, role === 'system_admin' ? 'role' : 'school')}>Назначить роль</Button>
           </>
         )}
         <div className="muted" style={{ marginTop: 8 }}>Роли действуют во всех доступных школах.</div>
       </div>
 
-      <div className="side-card-section">
+      <div className="side-card-section" hidden={step !== 'school'}>
         <div className="side-field-label">Доступ к школам</div>
         {admin && <Alert type="info" message="Администратору доступны все школы. Ниже указаны отдельные привязки, которые сохранятся после снятия роли." />}
         {memberships.isPending ? 'Загрузка…' : memberships.isError ? (
@@ -133,12 +143,13 @@ function AccessCard({ user, schools, profiles, profilesResolved }) {
               options={availableSchools.map((s) => ({ value: s.id, label: s.name }))}
             />
             <Button type="primary" disabled={busy || !availableSchools.some((s) => s.id === schoolId)} loading={addMember.isPending}
-              onClick={() => save(addMember, schoolId, 'Школа добавлена', setSchoolId)}>Выдать доступ</Button>
+              onClick={() => save(addMember, schoolId, 'Школа добавлена', setSchoolId, teacher ? 'profile' : 'school')}>Выдать доступ</Button>
           </>
         )}
       </div>
 
-      <div className="side-card-section">
+      <div className="side-card-section" hidden={step !== 'profile'}>
+        {!profilesResolved && <Alert type="info" message="Дождитесь проверки профилей во всех школах." />}
         <div className="side-field-label">Профиль педагога</div>
         {profiles.map((p) => {
           const schoolName = schools.find((s) => s.id === p.school_id)?.name;
@@ -156,7 +167,8 @@ function AccessCard({ user, schools, profiles, profilesResolved }) {
           <>
             <p className="muted">Для работы преподавателем нужен профиль в одной из назначенных школ.</p>
             {linked.length > 0 && (
-              <Form key={linked.map((s) => s.id).join()} layout="vertical" disabled={busy} onFinish={(v) => save(createTeacher, {
+              <Form key={linked.map((s) => s.id).join()} layout="vertical" disabled={busy}
+                initialValues={{ school_id: linked.length === 1 ? linked[0].id : undefined }} onFinish={(v) => save(createTeacher, {
                 schoolId: v.school_id,
                 body: { user_id: user.id, full_name: user.name, external_id: v.external_id.trim(), subject: v.subject.trim() },
               }, 'Профиль создан')}>
@@ -180,27 +192,17 @@ function AccessCard({ user, schools, profiles, profilesResolved }) {
 }
 
 export default function Users() {
-  const { user: me, role, roles } = useSession();
-  const isAdmin = role === 'system_admin' || roles?.includes('system_admin');
+  const { user: me, role } = useSession();
+  const isAdmin = role === 'system_admin';
   const users = useUsers({ enabled: isAdmin });
   const schools = useSchools();
   const schoolList = isAdmin ? schools.data ?? [] : [];
   const schoolById = new Map(schoolList.map((school) => [school.id, school]));
   const index = useProfileIndex(schoolList);
   const profilesResolved = schools.isSuccess && !index.pending && !index.failed;
-  const [search, setSearch] = useState('');
-  const [status, setStatus] = useState();
-  const [linkage, setLinkage] = useState();
-  const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState(null);
   const accounts = users.data ?? [];
   const selected = accounts.find((account) => account.id === selectedId);
-  const activeLinkage = profilesResolved ? linkage : undefined;
-  const filtered = accounts.filter((account) => (
-    (!status || account.is_active === (status === 'active')) &&
-    (!activeLinkage || index.profiles.has(account.id) === (activeLinkage === 'linked')) &&
-    matchesDirectorySearch(search, account.name, account.login, account.phone)
-  ));
   const usersForbidden = !isAdmin || users.error?.status === 403;
   const usersError = usersForbidden ? 'У вас нет прав на просмотр пользователей.' : users.isError ? 'Не удалось загрузить пользователей.' : null;
 
@@ -208,41 +210,11 @@ export default function Users() {
     <div className="page directory-page">
       <PageHead title="Пользователи и доступ" />
       <section className="directory-panel" aria-label="Учётные записи">
-        <div className="directory-toolbar">
-          <SearchInput className="directory-search" aria-label="Поиск пользователей" value={search} onSearch={(value) => { setSearch(value); setPage(1); }} placeholder="Имя, логин или телефон" />
-          <Select aria-label="Статус аккаунта" placeholder="Все аккаунты" allowClear value={status} onChange={(value) => { setStatus(value); setPage(1); }} options={[
-            { value: 'active', label: 'Активные' }, { value: 'inactive', label: 'Неактивные' },
-          ]} />
-          <Select aria-label="Связь с профилем педагога" placeholder="Любая связь" allowClear disabled={!profilesResolved} value={activeLinkage} onChange={(value) => { setLinkage(value); setPage(1); }} options={[
-            { value: 'linked', label: 'Есть профиль' }, { value: 'unlinked', label: 'Без профиля' },
-          ]} />
-        </div>
         {isAdmin && (schools.isError || index.failed) && (
           <Alert style={{ marginBottom: 12 }} type="warning" showIcon message="Не удалось проверить связь с профилями во всех школах." action={<Button size="small" onClick={() => { if (schools.isError) schools.refetch(); index.refresh(); }}>Повторить</Button>} />
         )}
-        <DirectoryResults
-          items={filtered}
-          page={page}
-          onPageChange={setPage}
-          loading={!usersForbidden && users.isPending}
-          error={usersError}
-          retry={usersForbidden ? undefined : users.refetch}
-          empty={search || status || activeLinkage ? 'По этим фильтрам пользователей нет' : 'Пользователей пока нет'}
-          label="Пользователи"
-          renderItem={(account) => (
-            <article key={account.id} className="directory-entry" role="listitem">
-              <div className="directory-entry-main">
-                <button className="directory-entry-title-button" type="button" onClick={() => setSelectedId(account.id)}>{account.name}</button>
-                <div className="directory-entry-meta">{account.login}{account.id === me.id && ' (вы)'}</div>
-                <div className="directory-tags">
-                  <span className={`directory-tag${account.is_active ? ' directory-tag-active' : ''}`}>{account.is_active ? 'Аккаунт активен' : 'Аккаунт неактивен'}</span>
-                  <span className="directory-tag"><ProfileStatus profile={index.profiles.get(account.id)?.[0]} profilesResolved={profilesResolved} schoolById={schoolById} /></span>
-                </div>
-              </div>
-              <div className="directory-actions"><Button size="small" onClick={() => setSelectedId(account.id)}>Доступ</Button></div>
-            </article>
-          )}
-        />
+        <AccountList users={users} me={me} schools={schoolList} index={index} ready={profilesResolved}
+          error={usersError} forbidden={usersForbidden} onOpen={setSelectedId} />
       </section>
       <Drawer title="Пользователь и доступ" open={Boolean(selected) && !usersForbidden} onClose={() => setSelectedId(null)} size="default" destroyOnHidden>
         {selected && (
@@ -253,7 +225,7 @@ export default function Users() {
               {selected.phone && <><dt>Телефон</dt><dd>{selected.phone}</dd></>}
               {selected.created_at && <><dt>Регистрация</dt><dd>{dayjs(selected.created_at).format('DD.MM.YYYY')}</dd></>}
               <dt>Аккаунт</dt><dd>{selected.is_active ? 'Активен' : 'Неактивен'}</dd>
-              <dt>Профиль</dt><dd><ProfileStatus profile={index.profiles.get(selected.id)?.[0]} profilesResolved={profilesResolved} schoolById={schoolById} /></dd>
+              {index.profiles.has(selected.id) && <><dt>Профиль</dt><dd><ProfileStatus profile={index.profiles.get(selected.id)[0]} profilesResolved={profilesResolved} schoolById={schoolById} /></dd></>}
             </dl>
             {schools.isPending && <p className="directory-helper">Загружаем школы…</p>}
             {schools.isError && <p className="directory-helper">Выдача доступа станет доступна после загрузки школ.</p>}

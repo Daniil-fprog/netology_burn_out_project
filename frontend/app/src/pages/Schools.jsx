@@ -10,6 +10,7 @@ import SearchInput from '../components/SearchInput';
 import { DirectoryResults } from './DirectoryPrimitives';
 import { matchesDirectorySearch, teacherSaveError, useTeacherDirectory } from './directoryData';
 import TeacherCsvImport from './TeacherCsvImport';
+import MySchool from './MySchool';
 
 function TransferTeacher({ teacher }) {
   const { school, schools, setSchoolId } = useSession();
@@ -211,7 +212,7 @@ function AddSchoolModal({ onClose }) {
   );
 }
 
-function SchoolRoster({ school, schools, onChangeSchool, isAdmin, canSeeSchoolAnalytics, user, teacherRole }) {
+function SchoolRoster({ school, schools, onChangeSchool, isAdmin, canSeeSchoolAnalytics }) {
   const navigate = useNavigate();
   const directory = useTeacherDirectory(school.id);
   const users = useUsers({ enabled: isAdmin });
@@ -233,7 +234,6 @@ function SchoolRoster({ school, schools, onChangeSchool, isAdmin, canSeeSchoolAn
     (!status || teacher.is_active === (status === 'active')) &&
     matchesDirectorySearch(search, teacher.full_name, teacher.external_id, teacher.subject)
   ));
-  const analyticsAllowed = (teacher) => canSeeSchoolAnalytics || (teacherRole && teacher.user_id === user.id);
   const profileMissing = directory.error?.message === 'Учётная запись не связана с педагогом';
   const directoryError = directory.error?.status === 403
     ? profileMissing ? 'Ваш аккаунт не связан с профилем педагога в этой школе.' : 'Нет прав на просмотр педагогов этой школы.'
@@ -248,7 +248,10 @@ function SchoolRoster({ school, schools, onChangeSchool, isAdmin, canSeeSchoolAn
             {(school.external_code || directory.isSuccess) && (
               <div className="directory-summary">
                 {school.external_code && <span>{school.external_code}</span>}
-                {directory.isSuccess && <span>Педагогов {teachers.length}</span>}
+                {directory.isSuccess && <>
+                  <span>Работают {teachers.filter((t) => t.is_active).length}</span>
+                  <span>В архиве {teachers.filter((t) => !t.is_active).length}</span>
+                </>}
                 {isAdmin && directory.isSuccess && <span>Связанных с аккаунтом {linkedIds.size}</span>}
               </div>
             )}
@@ -299,7 +302,7 @@ function SchoolRoster({ school, schools, onChangeSchool, isAdmin, canSeeSchoolAn
                   {isAdmin && <span className="directory-tag">{teacher.user_id != null ? 'Аккаунт связан' : 'Аккаунт не связан'}</span>}
                 </div>
               </div>
-              {analyticsAllowed(teacher) && <div className="directory-actions"><Button size="small" onClick={() => navigate(`/analytics/teachers/${teacher.id}`)}>Аналитика</Button></div>}
+              {canSeeSchoolAnalytics && <div className="directory-actions"><Button size="small" onClick={() => navigate(`/analytics/teachers/${teacher.id}`)}>Аналитика</Button></div>}
             </article>
           )}
         />
@@ -324,7 +327,7 @@ function SchoolRoster({ school, schools, onChangeSchool, isAdmin, canSeeSchoolAn
             ))}
             {selected.is_active && selected.started_on && <div>Работает с {dayjs(selected.started_on).format('DD.MM.YYYY')}</div>}
             <div style={{ display: 'grid', gap: 10, marginTop: 16 }}>
-              {analyticsAllowed(selected) && <Button onClick={() => navigate(`/analytics/teachers/${selected.id}`)}>Открыть аналитику</Button>}
+              {canSeeSchoolAnalytics && <Button onClick={() => navigate(`/analytics/teachers/${selected.id}`)}>Открыть аналитику</Button>}
               {isAdmin && selected.is_active && selected.user_id != null && <TransferTeacher teacher={selected} />}
               {isAdmin && (selected.is_active || selected.ended_on) && <TeacherPeriod teacher={selected} />}
             </div>
@@ -338,13 +341,14 @@ function SchoolRoster({ school, schools, onChangeSchool, isAdmin, canSeeSchoolAn
 }
 
 export default function Schools() {
-  const { school, setSchoolId, role, roles, user } = useSession();
-  const isAdmin = role === 'system_admin' || roles?.includes('system_admin');
-  const canSeeSchoolAnalytics = (roles ?? [role]).some((assigned) => ['head', 'group_head', 'system_admin'].includes(assigned));
-  const teacherRole = role === 'teacher' || roles?.includes('teacher');
+  const { school, setSchoolId, role } = useSession();
+  const isAdmin = role === 'system_admin';
+  const canSeeSchoolAnalytics = ['head', 'group_head', 'system_admin'].includes(role);
+  const teacherRole = role === 'teacher';
   const schools = useSchools();
   const [adding, setAdding] = useState(false);
   const navigate = useNavigate();
+  const Roster = teacherRole ? MySchool : SchoolRoster;
 
   return (
     <div className="page directory-page">
@@ -355,7 +359,7 @@ export default function Schools() {
       {schools.isError && (
         <Alert type="error" showIcon message="Не удалось загрузить школы" action={<Button size="small" onClick={() => schools.refetch()}>Повторить</Button>} />
       )}
-      {school && <SchoolRoster key={school.id} school={school} schools={schools.data ?? []} onChangeSchool={(id) => { setSchoolId(id); navigate('/schools', { replace: true }); }} isAdmin={isAdmin} canSeeSchoolAnalytics={canSeeSchoolAnalytics} user={user} teacherRole={teacherRole} />}
+      {school && <Roster key={school.id} school={school} schools={schools.data ?? []} onChangeSchool={(id) => { setSchoolId(id); navigate('/schools', { replace: true }); }} isAdmin={isAdmin} canSeeSchoolAnalytics={canSeeSchoolAnalytics} />}
       {!school && schools.isSuccess && <div className="directory-panel"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={isAdmin ? 'Школ пока нет' : 'Нет доступных школ'} /></div>}
       {adding && <AddSchoolModal onClose={() => setAdding(false)} />}
     </div>

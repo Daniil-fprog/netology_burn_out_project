@@ -4,6 +4,7 @@ import { Alert, App, Button, Card, Result, Skeleton, Spin } from 'antd';
 import { EditOutlined, LeftOutlined } from '@ant-design/icons';
 import { useSession } from '../session/SessionContext';
 import WithdrawalActions from '../components/WithdrawalActions';
+import { PageHelp } from '../components/SiteTour';
 import { useTeacherDirectory } from './directoryData';
 import { useSurveyList, useDeactivateResponse, useSurvey, useSurveyResponse, useSurveyResponses } from '../api/queries';
 import { CADENCE_LABELS, consentLabel, ResponseStatus, ScoreSquare, periodLabel, TONES } from '../components/SurveyQuestions';
@@ -114,7 +115,7 @@ export default function ResponseDetails() {
       {back}
       <Card className="mera-response-card">
         <div className="details-head">
-          <h1>{survey.data.title}</h1>
+          <div className="heading-with-help"><h1>{survey.data.title}</h1><PageHelp /></div>
           <ResponseStatus status={response.status} />
         </div>
         <dl className="meta-list">

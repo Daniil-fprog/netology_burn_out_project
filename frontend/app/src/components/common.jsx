@@ -1,5 +1,6 @@
 import { Card, Tag } from 'antd';
 import { colors } from '../theme';
+import { PageHelp } from './SiteTour';
 
 const nf = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2, minimumFractionDigits: 1 });
 const nf0 = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
@@ -16,7 +17,7 @@ export function PageHead({ title, sub, extra }) {
   return (
     <div className="page-head">
       <div>
-        <h1>{title}</h1>
+        <div className="heading-with-help"><h1>{title}</h1><PageHelp /></div>
         {sub && <div className="sub">{sub}</div>}
       </div>
       {extra && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{extra}</div>}

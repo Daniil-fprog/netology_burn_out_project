@@ -39,20 +39,34 @@ export function ScoreSquare({ value, title, size, min = 1, max = 5 }) {
   );
 }
 
+const scaleEndpoints = {
+  workload_perception: ['очень лёгкая', 'очень тяжёлая'],
+  emotional_exhaustion_today: ['нет', 'очень сильное'],
+  recovery_capacity: ['не могу восстановиться', 'легко восстанавливаюсь'],
+  control_over_tasks: ['ничего не контролирую', 'полностью контролирую'],
+  fatigue_frequency: ['никогда', 'постоянно'],
+  emotional_drain_frequency: ['никогда', 'постоянно'],
+  weekend_recovery: ['совсем не восстановился', 'полностью восстановился'],
+  work_satisfaction: ['очень низкая', 'очень высокая'],
+  colleague_support: ['нет поддержки', 'полная поддержка'],
+};
+
 function ScaleQuestion({ q, value, disabled, onChange }) {
   const min = q.min ?? 1;
   const max = q.max ?? 5;
   const step = q.step ?? 1;
   const id = questionId(q.id);
+  const low = q.labels?.[min] ?? scaleEndpoints[q.id]?.[0];
+  const high = q.labels?.[max] ?? scaleEndpoints[q.id]?.[1];
   const values = Array.from({ length: Math.floor((max - min) / step) + 1 }, (_, i) => min + i * step);
   return (
     <fieldset className="survey-q" id={id} tabIndex={-1} disabled={disabled} aria-describedby={`${id}-scale`}>
       <legend>{q.title}{q.required && <span className="req" aria-hidden="true"> *</span>}</legend>
       <div className="mera-scale-guide" id={`${id}-scale`}>
-        {q.labels?.[min] || q.labels?.[max] ? (
+        {low || high ? (
           <>
-            <span>{min}{q.labels?.[min] && ` — ${q.labels[min]}`}</span>
-            <span>{max}{q.labels?.[max] && ` — ${q.labels[max]}`}</span>
+            <span>{min}{low && ` — ${low}`}</span>
+            <span>{max}{high && ` — ${high}`}</span>
           </>
         ) : <span>От {min} до {max}{step > 1 && `, шаг ${step}`}. Чем больше число, тем выше ваша оценка.</span>}
       </div>

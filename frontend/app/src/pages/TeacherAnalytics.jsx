@@ -2,23 +2,35 @@ import { useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import dayjs from 'dayjs';
 import {
-  Alert, App, Button, Card, Col, DatePicker, Empty, Grid, Row, Select, Space,
+  Alert, App, Button, Card, DatePicker, Empty, Grid, Select, Space,
 } from 'antd';
 import { CalendarOutlined, LeftOutlined, LockOutlined, PrinterOutlined, RightOutlined } from '@ant-design/icons';
 import { useSession } from '../session/SessionContext';
 import {
-  useCompletion, useSurvey, useWorkloadAndWellbeing, useWorkTypes,
+  useCompletion, useWorkloadAndWellbeing, useWorkTypes,
 } from '../api/queries';
+import { formatTime } from './workload/journal';
 import { Kpi, fmtH } from '../components/common';
+import { PageHelp } from '../components/SiteTour';
 import { KpiSkeleton, PageSkeleton, TableSkeleton } from '../components/Skeletons';
-import { ScoreSquare } from '../components/SurveyQuestions';
+import { summarize } from './insights';
+import { periodPresets, reportRange } from './reports/filters';
+import useReportFilters from './reports/useReportFilters';
+import LongerSurveys from './reports/LongerSurveys';
 import PeriodComparison, { AnnualMap } from './PeriodComparison';
 import { useTeacherDirectory } from './directoryData';
 import './analytics.css';
+import './reports/analytics.css';
 import { colors } from '../theme';
 
 const fmtDate = (d) => d.format('YYYY-MM-DD');
 const MAX_DAYS = 92;
+const SECTIONS = {
+  summary: 'Общая сводка',
+  workload: 'Нагрузка',
+  wellbeing: 'Самочувствие',
+  comparison: 'Сравнение периодов',
+};
 const SCHOOL = colors.fact;
 const HOME = '#F0BE8C';
 const sum = (arr, f) => arr.reduce((s, x) => s + (f(x) ?? 0), 0);
@@ -31,7 +43,34 @@ const DAILY_ROWS = [
   ['control_over_tasks', 'Контроль над задачами'],
 ];
 
-function DayChart({ days: periodDays }) {
+function ReportSections({ current, onChange }) {
+  const tabs = Object.keys(SECTIONS);
+  const move = (event, index) => {
+    const next = {
+      ArrowLeft: (index + tabs.length - 1) % tabs.length,
+      ArrowRight: (index + 1) % tabs.length,
+      Home: 0,
+      End: tabs.length - 1,
+    }[event.key];
+    if (next == null) return;
+    event.preventDefault();
+    event.currentTarget.parentElement.children[next].focus();
+    onChange(tabs[next]);
+  };
+  return (
+    <div className="report-sections" data-tour="report-sections" role="tablist" aria-label="Разделы аналитики">
+      {tabs.map((key, index) => (
+        <button key={key} id={'tab-' + key} type="button" role="tab" aria-controls="report-panel"
+          aria-selected={key === current} tabIndex={key === current ? 0 : -1}
+          onKeyDown={(event) => move(event, index)} onClick={() => onChange(key)}>
+          {SECTIONS[key]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function DayChart({ days: periodDays, section }) {
   const { md, xl, xxl } = Grid.useBreakpoint();
   const size = xxl ? 28 : xl ? 21 : md ? 14 : 7;
   const [page, setPage] = useState(0);
@@ -44,17 +83,17 @@ function DayChart({ days: periodDays }) {
     setPage(Math.min(page, lastPage) + change);
     setPicked(null);
   };
-  const max = Math.max(8, ...days.map((d) => d.total ?? 0));
+  const max = Math.ceil(Math.max(8, ...periodDays.map((d) => d.total ?? 0)) / 2) * 2;
   const cols = { gridTemplateColumns: `min(31%, 185px) repeat(${days.length}, minmax(0, 1fr))` };
   return (
     <div className="day-chart-scroll">
-      {lastPage > 0 && <div className="chart-nav">
-        <Button icon={<LeftOutlined />} aria-label="Раньше" disabled={page >= lastPage} onClick={() => shift(1)} />
-        <span>{dayjs(days[0].date).format('D MMM')} – {dayjs(days.at(-1).date).format('D MMM')}</span>
-        <Button icon={<RightOutlined />} aria-label="Позже" disabled={!page} onClick={() => shift(-1)} />
-      </div>}
+      <div className="chart-nav">
+        {lastPage > 0 && <Button icon={<LeftOutlined />} aria-label="Раньше" disabled={page >= lastPage} onClick={() => shift(1)} />}
+        <span>{dayjs(days[0].date).format('D MMM YYYY')} – {dayjs(days.at(-1).date).format('D MMM YYYY')}</span>
+        {lastPage > 0 && <Button icon={<RightOutlined />} aria-label="Позже" disabled={!page} onClick={() => shift(-1)} />}
+      </div>
       <div>
-        <div className="day-grid day-grid--bars" style={cols}>
+        {section !== 'wellbeing' && <div className="day-grid day-grid--bars" style={cols}>
           <div className="day-axis"><span>{Math.round(max)} ч</span><span>{Math.round(max / 2)} ч</span><span>0</span></div>
           {days.map((d) => (
             <button type="button"
@@ -62,7 +101,7 @@ function DayChart({ days: periodDays }) {
               onClick={() => setPicked(d.date)}
               aria-pressed={selected?.date === d.date}
               className="day-stack"
-              title={`${dayjs(d.date).format('D MMMM')}: ${d.total == null ? 'нет журнала' : `${fmtH(d.total)} ч, из них в школе ${fmtH(d.school)} ч`}`}
+              title={`${dayjs(d.date).format('D MMMM')}: ${d.total == null ? 'нет журнала' : `${formatTime(d.total)}, из них в школе ${formatTime(d.school)}`}`}
             >
               {d.total == null
                 ? (d.weekend ? null : <div className="day-bar day-bar--missing" />)
@@ -74,16 +113,18 @@ function DayChart({ days: periodDays }) {
                 )}
             </button>
           ))}
-        </div>
+        </div>}
         <div className="day-grid" style={cols}>
-          <span />
+          <span className="day-label">День<small>Месяц</small></span>
           {days.map((d) => (
             <span key={d.date} className="day-label" style={d.weekend ? { color: 'var(--fact-text)', fontWeight: 600 } : undefined}>
-              {dayjs(d.date).format(d.date.endsWith('-01') ? 'D.MM' : 'D')}
+              <time dateTime={d.date} title={dayjs(d.date).format('D MMMM YYYY')}>
+                {dayjs(d.date).format('DD')}<small>{dayjs(d.date).format('MM')}</small>
+              </time>
             </span>
           ))}
         </div>
-        {DAILY_ROWS.map(([code, label], i) => (
+        {section !== 'workload' && DAILY_ROWS.map(([code, label], i) => (
           <div key={code} className="day-grid day-grid--scores" style={{ ...cols, marginTop: i ? 4 : 12 }}>
             <span className="day-row-label">{label}</span>
             {days.map((d) => (
@@ -94,50 +135,49 @@ function DayChart({ days: periodDays }) {
           </div>
         ))}
       </div>
-      {selected && <p className="chart-selected" aria-live="polite">
+      {section !== 'wellbeing' && selected && <p className="chart-selected" aria-live="polite">
         <b>{dayjs(selected.date).format('D MMMM')}</b> · {selected.total == null ? 'Нет записи' :
-          'В школе ' + fmtH(selected.school) + ' ч, дома и другое ' + fmtH(selected.rest) + ' ч'}
+          'В школе ' + formatTime(selected.school) + ', дома и другое ' + formatTime(selected.rest)}
       </p>}
     </div>
   );
 }
 
-function LongerSurveys({ schoolId, entries }) {
-  const weekly = useSurvey(schoolId, 'weekly_reflection');
-  const monthly = useSurvey(schoolId, 'monthly_wellbeing');
-  const blocks = [
-    ['Еженедельные', weekly.data, entries.filter((r) => r.cadence === 'weekly'), (r) => `неделя с ${dayjs(r.period_start).format('D MMM')}`],
-    ['Ежемесячные', monthly.data, entries.filter((r) => r.cadence === 'monthly'), (r) => dayjs(r.period_start).format('MMMM')],
-  ].filter(([, s, list]) => s && list.length);
-  if (!blocks.length) return <div className="muted">За период нет отправленных еженедельных и ежемесячных анкет.</div>;
-  return blocks.map(([title, survey, list, when]) => {
-    const items = list.slice(-6);
-    return (
-      <div key={title} style={{ marginBottom: 12 }}>
-        <div className="longer-head">
-          <span style={{ fontWeight: 600 }}>{title}</span>
-          <span className="muted" style={{ fontSize: 12 }}>{items.map(when).join(' · ')}</span>
-        </div>
-        {survey.questions.filter((q) => q.type === 'integer_scale').map((q) => (
-          <div key={q.id} className="answer-row answer-row--compact">
-            <span>{q.title}</span>
-            <div style={{ display: 'flex', gap: 4 }}>
-              {items.map((r) => <ScoreSquare key={r.id} value={r.answers[q.id]} title={when(r)} />)}
-            </div>
-          </div>
-        ))}
-      </div>
-    );
-  });
+function Findings({ view, section }) {
+  const { total, home, types, daily } = view;
+  return (
+    <div className="report-findings">
+      {section !== 'wellbeing' && (
+        <p>{view.observed ? <>
+          За период записано <b>{formatTime(total)}</b> работы.
+          {total > 0 && <> Дома — <b>{formatTime(home)}</b> ({Math.round(home / total * 100)}%).</>}
+          {types[0]?.total > 0 && <> Больше всего времени заняла работа «{types[0].name}» — <b>{formatTime(types[0].total)}</b>.</>}
+        </> : 'За период нет журналов нагрузки.'}</p>
+      )}
+      {section !== 'workload' && (
+        <p>{daily.responses ? <>
+          Отправлено ежедневных анкет — <b>{daily.responses}</b>.
+          {daily.fatigue != null && <> Средняя усталость — <b>{fmtH(daily.fatigue)} из 5</b>.</>}
+          {daily.stress != null && <> Средний стресс — <b>{fmtH(daily.stress)} из 5</b>.</>}
+        </> : 'За период нет отправленных ежедневных анкет.'}</p>
+      )}
+    </div>
+  );
 }
 
 export default function TeacherAnalytics() {
+  const compact = !Grid.useBreakpoint().sm;
   const { teacherId: paramId } = useParams();
   const navigate = useNavigate();
   const { message } = App.useApp();
   const { school, role, teacherId: ownId, user } = useSession();
   const isTeacher = role === 'teacher';
-  const [range, setRange] = useState(() => [dayjs().startOf('isoWeek').subtract(3, 'week'), dayjs()]);
+  const { get, set, search } = useReportFilters('analytics');
+  const section = Object.hasOwn(SECTIONS, get('tab')) ? get('tab') : 'summary';
+  const from = get('from');
+  const to = get('to');
+  const range = useMemo(() => reportRange(from, to, [dayjs().startOf('isoWeek').subtract(3, 'week'), dayjs()], MAX_DAYS), [from, to]);
+  const setRange = ([start, end]) => set({ from: fmtDate(start), to: fmtDate(end) });
 
   const [annual, setAnnual] = useState(false);
   const teachersQ = useTeacherDirectory(isTeacher ? null : school?.id);
@@ -152,7 +192,7 @@ export default function TeacherAnalytics() {
   const failed = [ww, completion, workTypesQ].filter((q) => q.isError || q.isPaused);
 
   const view = useMemo(() => {
-    if (!ww.data || !workTypesQ.data || !completion.data) return null;
+    if (!ww.data || !workTypesQ.data || !completion.data || ww.isPlaceholderData || completion.isPlaceholderData) return null;
     const logs = Object.fromEntries(ww.data.map(({ date, workload }) => [date, workload]));
     const withLog = Object.values(logs).filter(Boolean);
     const surveys = ww.data.flatMap((d) => d.surveys);
@@ -195,6 +235,7 @@ export default function TeacherAnalytics() {
 
     return {
       days,
+      daily: summarize(ww.data),
       total,
       home,
       atSchool,
@@ -211,9 +252,9 @@ export default function TeacherAnalytics() {
       got,
       types,
       typeMax: Math.max(1, ...types.map((t) => t.total)),
-      longer: surveys.filter((s) => s.cadence !== 'daily').sort((a, b) => a.period_start.localeCompare(b.period_start)),
+      longer: surveys.filter((s) => s.cadence !== 'daily'),
     };
-  }, [ww.data, workTypesQ.data, completion.data, range]);
+  }, [ww.data, workTypesQ.data, completion.data, range, ww.isPlaceholderData, completion.isPlaceholderData]);
 
   if (!school) return <div className="page"><Empty description="Для просмотра аналитики выберите школу" /></div>;
   if (!isTeacher) {
@@ -238,7 +279,7 @@ export default function TeacherAnalytics() {
         </div>
       );
     }
-    if (!paramId) return <Navigate to={`/analytics/teachers/${teachers[0].id}`} replace />;
+    if (!paramId) return <Navigate to={{ pathname: `/analytics/teachers/${teachers[0].id}`, search }} replace />;
   }
 
   const name = isTeacher ? user.name : teacher?.full_name ?? teacher?.external_id ?? 'Аналитика';
@@ -252,12 +293,12 @@ export default function TeacherAnalytics() {
           <div className="muted" style={{ fontSize: 14, marginBottom: 4 }}>
             {isTeacher ? 'Моя аналитика' : <><Link to="/analytics/teachers">Аналитика</Link> / {school?.name}</>}
           </div>
-          <h1>
+          <div className="heading-with-help"><h1>
             {!isTeacher && teacher ? (
               <Link className="teacher-profile-link" to={`/schools?teacher=${encodeURIComponent(teacher.id)}`}
                 title="Открыть в разделе «Школы и педагоги»">{name}</Link>
             ) : name}
-          </h1>
+          </h1><PageHelp /></div>
           <div className="sub">{teacher?.subject ?? ' '}</div>
         </div>
         <div className="filter-bar">
@@ -269,15 +310,15 @@ export default function TeacherAnalytics() {
               placeholder="Выберите педагога"
               value={teacherId}
               loading={teachersQ.isPending}
-              style={{ minWidth: 220 }}
+              className="report-teacher"
               options={teachers.map((t) => ({ value: t.id, label: t.full_name ?? t.external_id }))}
-              onChange={(v) => navigate(`/analytics/teachers/${v}`)}
+              onChange={(v) => navigate({ pathname: `/analytics/teachers/${v}`, search })}
             />
           )}
           <DatePicker.RangePicker
             aria-label="Период"
             value={range}
-            format="D MMM YYYY"
+            format={compact ? 'DD.MM.YYYY' : 'D MMM YYYY'}
             allowClear={false}
             className="range-compact"
             disabledDate={(d) => d.isAfter(dayjs(), 'day')}
@@ -291,9 +332,12 @@ export default function TeacherAnalytics() {
       </div>
 
       <Space wrap className="analytics-tools">
-        {[7, 28, 90].map((n) => <Button key={n}
-          type={range[1].isSame(dayjs(), 'day') && range[1].diff(range[0], 'day') === n - 1 ? 'primary' : 'default'}
-          onClick={() => setRange([dayjs().subtract(n - 1, 'day'), dayjs()])}>{n} дней</Button>)}
+        {periodPresets(dayjs(), 28).map(([label, start, end]) => {
+          const active = range[0].isSame(start, 'day') && range[1].isSame(end, 'day');
+          return <Button key={label} type={active ? 'primary' : 'default'} aria-pressed={active}
+            onClick={() => setRange([start, end])}>{label}</Button>;
+        })}
+        <Button onClick={() => set({ from: null, to: null })}>Сбросить всё</Button>
         <Button icon={<CalendarOutlined />} aria-pressed={annual} onClick={() => setAnnual(!annual)}>{annual ? 'Скрыть год' : 'Карта года'}</Button>
         <Button disabled={!teacherId || !view || !ww.data?.length || ww.isPlaceholderData || completion.isPlaceholderData || failed.length > 0} icon={<PrinterOutlined />} onClick={() => window.print()}>Печать / PDF</Button>
       </Space>
@@ -302,111 +346,117 @@ export default function TeacherAnalytics() {
         setRange([date, date]);
         setAnnual(false);
       }} />}
-      {!teacherId ? (
-        <Card><Empty description={isTeacher
-          ? 'Учётная запись не связана с профилем педагога'
-          : 'Выбранного педагога нет в этой школе. Выберите другого педагога из списка.'} /></Card>
-      ) : failed.length ? (
-        <Alert type="error" showIcon message="Не удалось загрузить аналитику"
-          action={<Button onClick={() => failed.forEach((q) => q.refetch())}>Повторить</Button>} />
-      ) : ww.isPlaceholderData || completion.isPlaceholderData ? (
-        <PageSkeleton />
-      ) : ww.data?.length === 0 ? (
-        <Card><Empty description="За выбранный период нет записей о нагрузке и подтверждённых анкет. Выберите другой период." /></Card>
-      ) : !view ? (
-        <>
-          <KpiSkeleton count={5} />
-          <Card><TableSkeleton rows={8} /></Card>
-        </>
-      ) : (
-        <div>
-          <div className="kpi-grid">
-            <Kpi label="Фактические часы" value={fmtH(view.observed ? view.total : null)} unit={view.observed ? 'ч' : ''} tone="fact" hint={view.avgSchoolDay == null ? 'учебных дней нет' : `в среднем ${fmtH(view.avgSchoolDay)} ч за учебный день`} />
-            <Kpi label="Дома" value={fmtH(view.observed ? view.home : null)} unit={!view.observed ? '' : view.total ? `ч · ${Math.round((view.home / view.total) * 100)}%` : 'ч'} hint={!view.observed ? 'нет записей' : `в школе ${fmtH(view.atSchool)} ч, другое ${fmtH(view.other)} ч`} />
-            <Kpi label="В выходные" value={fmtH(view.weekendHours)} unit={view.weekendHours == null ? '' : 'ч'} tone={view.weekendHours > 0 ? 'fact' : undefined} highlight={view.weekendHours > 0} hint={view.weekendHours == null ? 'нет записей' : `в ${view.workedWeekends} из ${view.weekendDays} выходных`} />
-            <Kpi label="Журналы" value={view.observed} unit="дн." hint={`завершено ${view.completed} · будних дней в периоде ${view.weekdays}`} />
-            <Kpi
-              label="Охват анкетами"
-              value={view.coverage == null ? '—' : view.coverage}
-              unit="%"
-              hint={`день ${view.got.daily}/${view.exp.daily} · нед. ${view.got.weekly}/${view.exp.weekly} · мес. ${view.got.monthly}/${view.exp.monthly}`}
-            />
-          </div>
-
-          <Card
-            className="day-report" title="Нагрузка и самочувствие по дням"
-            extra={(
-              <div className="legend">
-                <span><span className="legend-dot" style={{ background: SCHOOL }} />в школе, ч</span>
-                <span><span className="legend-dot" style={{ background: HOME }} />дома и другое, ч</span>
-                <span><span className="legend-dot legend-dot--missing" />нет журнала</span>
-              </div>
-            )}
-            style={{ marginBottom: 16 }}
-          >
-            <DayChart key={[teacherId, params.dateFrom, params.dateTo].join('/')} days={view.days} />
-            <table className="print-days">
-              <thead><tr><th>Дата</th><th>Всего, ч</th><th>В школе, ч</th>{DAILY_ROWS.map(([code, label]) => <th key={code}>{label}</th>)}</tr></thead>
-              <tbody>{view.days.map((day) => (
-                <tr key={day.date}>
-                  <th>{dayjs(day.date).format('DD.MM')}</th><td>{fmtH(day.total)}</td><td>{fmtH(day.total == null ? null : day.school)}</td>
-                  {DAILY_ROWS.map(([code]) => <td key={code}>{day.scores?.[code] ?? '—'}</td>)}
-                </tr>
-              ))}</tbody>
-            </table>
-            <div className="muted" style={{ fontSize: 13, marginTop: 12 }}>
-              Чем темнее ячейка, тем выше оценка по шкале от 1 до 5. Для восстановления и контроля высокая оценка благоприятна. Точка означает пропуск. Выберите столбец, чтобы увидеть часы за день.
+      <ReportSections current={section} onChange={(tab) => set({ tab: tab === 'summary' ? null : tab })} />
+      <div role="tabpanel" id="report-panel" aria-labelledby={'tab-' + section}>
+        {!teacherId ? (
+          <Card><Empty description={isTeacher
+            ? 'Учётная запись не связана с профилем педагога'
+            : 'Выбранного педагога нет в этой школе. Выберите другого педагога из списка.'} /></Card>
+        ) : failed.length ? (
+          <Alert type="error" showIcon message="Не удалось загрузить аналитику"
+            action={<Button onClick={() => failed.forEach((q) => q.refetch())}>Повторить</Button>} />
+        ) : ww.isPlaceholderData || completion.isPlaceholderData ? (
+          <PageSkeleton />
+        ) : ww.data?.length === 0 && section !== 'comparison' ? (
+          <Card><Empty description="За выбранный период нет записей о нагрузке и подтверждённых анкет. Выберите другой период." /></Card>
+        ) : !view ? (
+          <>
+            <KpiSkeleton count={5} />
+            <Card><TableSkeleton rows={8} /></Card>
+          </>
+        ) : (
+          <div className="report-sections-content" data-section={section}>
+            {section !== 'comparison' && <Findings view={view} section={section} />}
+            <div className="kpi-grid">
+              <Kpi label="Всего за период" value={formatTime(view.observed ? view.total : null)} tone="fact" hint={view.avgSchoolDay == null ? 'учебных дней нет' : `в среднем ${formatTime(view.avgSchoolDay)} за учебный день`} />
+              <Kpi label="Дома" value={formatTime(view.observed ? view.home : null)} unit={view.total ? `· ${Math.round(view.home / view.total * 100)}%` : ''} hint={!view.observed ? 'нет записей' : `в школе ${formatTime(view.atSchool)}, другое ${formatTime(view.other)}`} />
+              <Kpi label="В выходные" value={formatTime(view.weekendHours)} tone={view.weekendHours > 0 ? 'fact' : undefined} highlight={view.weekendHours > 0} hint={view.weekendHours == null ? 'нет записей' : `в ${view.workedWeekends} из ${view.weekendDays} выходных`} />
+              <Kpi label="Журналы" value={view.observed} unit="дн." hint={`завершено ${view.completed} · будних дней в периоде ${view.weekdays}`} />
+              <Kpi
+                label="Охват анкетами"
+                value={view.coverage == null ? '—' : view.coverage}
+                unit={view.coverage == null ? '' : '%'}
+                hint={Object.entries({ daily: 'День', weekly: 'Неделя', monthly: 'Месяц' })
+                  .filter(([key]) => view.exp[key] > 0)
+                  .map(([key, label]) => `${label} ${view.got[key]} из ${view.exp[key]}`).join(' · ') || 'За период анкет не требовалось'}
+              />
             </div>
-          </Card>
 
-          <PeriodComparison schoolId={school.id} teacherId={teacherId} range={range} rows={ww.data} />
-          <Row gutter={[12, 12]}>
-            <Col xs={24} lg={12}>
-              <Card title="Структура времени" extra={<span className="muted" style={{ fontSize: 13 }}>по видам работ, ч</span>} style={{ height: '100%' }}>
-                {view.types.length ? (
-                  <div className="type-bars">
-                    {view.types.map((t) => (
-                      <div key={t.name}>
-                        <div className="type-bar-head">
-                          <span>{t.name}</span>
-                          <span className="num"><b>{fmtH(t.total)}</b>{t.home > 0 && <span className="muted"> · дома {fmtH(t.home)}</span>}</span>
-                        </div>
-                        <div className="type-bar-split">
-                          <div style={{ width: `${((t.total - t.home) / view.typeMax) * 100}%`, background: SCHOOL }} />
-                          <div style={{ width: `${(t.home / view.typeMax) * 100}%`, background: HOME }} />
-                        </div>
+            <Card
+              className="day-report" title={<>
+                <span className="day-report-title">{section === 'workload' ? 'Нагрузка' : section === 'wellbeing' ? 'Самочувствие' : 'Нагрузка и самочувствие'} по дням</span>
+                <span className="print-title">Нагрузка и самочувствие по дням</span>
+              </>}
+              extra={section !== 'wellbeing' && (
+                <div className="legend">
+                  <span><span className="legend-dot" style={{ background: SCHOOL }} />в школе, ч</span>
+                  <span><span className="legend-dot" style={{ background: HOME }} />дома и другое, ч</span>
+                  <span><span className="legend-dot legend-dot--missing" />нет журнала</span>
+                </div>
+              )}
+              style={{ marginBottom: 16 }}
+            >
+              <DayChart key={[teacherId, params.dateFrom, params.dateTo].join('/')} days={view.days} section={section} />
+              <table className="print-days">
+                <thead><tr><th>Дата</th><th>Всего</th><th>В школе</th>{DAILY_ROWS.map(([code, label]) => <th key={code}>{label}</th>)}</tr></thead>
+                <tbody>{view.days.map((day) => (
+                  <tr key={day.date}>
+                    <th>{dayjs(day.date).format('DD.MM')}</th><td>{formatTime(day.total)}</td><td>{formatTime(day.total == null ? null : day.school)}</td>
+                    {DAILY_ROWS.map(([code]) => <td key={code}>{day.scores?.[code] ?? '—'}</td>)}
+                  </tr>
+                ))}</tbody>
+              </table>
+              <div className="muted day-report-note" style={{ fontSize: 13, marginTop: 12 }}>
+                {section !== 'workload' && 'Чем темнее ячейка, тем выше оценка по шкале от 1 до 5. Для восстановления и контроля высокая оценка благоприятна. Точка означает пропуск. '}
+                {section !== 'wellbeing' && 'Выберите столбец, чтобы увидеть часы за день.'}
+              </div>
+            </Card>
+
+            <Card className="report-workload" title="Структура времени" extra={<span className="muted" style={{ fontSize: 13 }}>по видам работ</span>} style={{ height: '100%' }}>
+              {view.types.length ? (
+                <div className="type-bars">
+                  {view.types.map((t) => (
+                    <div key={t.name}>
+                      <div className="type-bar-head">
+                        <span>{t.name}</span>
+                        <span className="num"><b>{formatTime(t.total)}</b>{t.home > 0 && <span className="muted"> · дома {formatTime(t.home)}</span>}</span>
                       </div>
-                    ))}
-                  </div>
-                ) : <div className="muted">За период журналов нет.</div>}
-                <div className="place-bar" style={{ marginTop: 16 }} role="img" aria-label={`В школе ${fmtH(view.atSchool)} ч, дома ${fmtH(view.home)} ч, другое ${fmtH(view.other)} ч`}>
+                      <div className="type-bar-split">
+                        <div style={{ width: `${((t.total - t.home) / view.typeMax) * 100}%`, background: SCHOOL }} />
+                        <div style={{ width: `${(t.home / view.typeMax) * 100}%`, background: HOME }} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : <div className="muted">{view.observed ? 'В журналах нет записей о видах работ.' : 'За период журналов нет.'}</div>}
+              {!!view.observed && <>
+                <div className="place-bar" style={{ marginTop: 16 }} role="img" aria-label={`В школе ${formatTime(view.atSchool)}, дома ${formatTime(view.home)}, другое ${formatTime(view.other)}`}>
                   <div style={{ width: pct(view.atSchool), background: SCHOOL }} />
                   <div style={{ width: pct(view.home), background: HOME }} />
                   <div style={{ width: pct(view.other), background: '#A6D3CB' }} />
                 </div>
                 <div className="legend" style={{ marginTop: 8 }}>
-                  <span><span className="legend-dot" style={{ background: SCHOOL }} />школа {fmtH(view.atSchool)}</span>
-                  <span><span className="legend-dot" style={{ background: HOME }} />дом {fmtH(view.home)}</span>
-                  <span><span className="legend-dot" style={{ background: '#A6D3CB' }} />другое {fmtH(view.other)}</span>
+                  <span><span className="legend-dot" style={{ background: SCHOOL }} />школа {formatTime(view.atSchool)}</span>
+                  <span><span className="legend-dot" style={{ background: HOME }} />дом {formatTime(view.home)}</span>
+                  <span><span className="legend-dot" style={{ background: '#A6D3CB' }} />другое {formatTime(view.other)}</span>
                 </div>
-              </Card>
-            </Col>
-            <Col xs={24} lg={12}>
-              <Card title="Еженедельные и ежемесячные анкеты" style={{ height: '100%' }}>
-                <LongerSurveys schoolId={school?.id} entries={view.longer} />
-                <div className="comments-note">
-                  <LockOutlined aria-hidden />
-                  <div>
-                    {isTeacher
-                      ? <>Ваши тексты и тон комментариев видите только вы — они в разделе <Link to="/history">«История»</Link>.</>
-                      : 'Руководитель видит числовые оценки, тексты и тон комментариев скрыты.'}
-                  </div>
+              </>}
+            </Card>
+            <Card className="report-wellbeing" title="Еженедельные и ежемесячные анкеты">
+              <LongerSurveys schoolId={school?.id} entries={view.longer} />
+              <div className="comments-note">
+                <LockOutlined aria-hidden />
+                <div>
+                  {isTeacher
+                    ? <>Ваши тексты и тон комментариев видите только вы — они в разделе <Link to="/history">«История»</Link>.</>
+                    : 'Руководитель видит числовые оценки, тексты и тон комментариев скрыты.'}
                 </div>
-              </Card>
-            </Col>
-          </Row>
-        </div>
-      )}
+              </div>
+            </Card>
+            <PeriodComparison schoolId={school.id} teacherId={teacherId} range={range} rows={ww.data} />
+          </div>
+        )}
+      </div>
     </div>
   );
 }

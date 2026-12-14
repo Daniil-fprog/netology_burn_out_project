@@ -416,6 +416,18 @@ const routes = [
     },
   },
   {
+    method: 'GET', path: '/api/v1/schools/:schoolId/colleagues',
+    handle: ({ user, params, query }) => {
+      requireSchool(user, params.schoolId, ['teacher']);
+      const own = requireOwnTeacher(user, params.schoolId);
+      const items = db.teachers
+        .filter((t) => t.school_id === params.schoolId && t.is_active && t.id !== own.id)
+        .map(({ full_name, subject }) => ({ full_name, subject }))
+        .sort((a, b) => (a.full_name ?? '').localeCompare(b.full_name ?? '', 'ru'));
+      return page(items, query);
+    },
+  },
+  {
     method: 'GET', path: '/api/v1/schools/:schoolId/teachers',
     handle: ({ user, params, query }) => {
       requireSchool(user, params.schoolId, DIRECTORY_ROLES);

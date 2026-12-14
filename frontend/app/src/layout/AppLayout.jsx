@@ -6,10 +6,12 @@ import {
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import BrandMark from '../components/BrandMark';
 import Reminder from '../components/Reminder';
+import { TourProvider } from '../components/SiteTour';
 import { usePreferences } from '../Preferences';
 import { sections } from '../routes';
 import { useSession, ROLE_LABELS } from '../session/SessionContext';
 import { API_MODE } from '../api/http';
+import { hasSurveyChanges } from '../surveys/drafts';
 import { APP_NAME, APP_TAGLINE } from '../brand';
 
 const DEMO_LOGINS = { teacher: 'teacher', director: 'director', head: 'head', group_head: 'group_head', system_admin: 'admin' };
@@ -40,8 +42,9 @@ function SchoolPicker({ dark, compact }) {
   const navigate = useNavigate();
   const changeSchool = ({ key }) => {
     if (key === school.id) return;
+    if (pathname === '/my/surveys' && hasSurveyChanges() && !window.confirm('Ответы ещё не отправлены. Они останутся в этой вкладке для прежней школы. Сменить школу?')) return;
     setSchoolId(key);
-    if (pathname.startsWith('/analytics/teachers/')) navigate('/analytics/teachers', { replace: true });
+    if (pathname.startsWith('/analytics/teachers')) navigate('/analytics/teachers', { replace: true });
     if (pathname === '/schools') navigate('/schools', { replace: true });
     if (pathname.startsWith('/history')) navigate('/history', { replace: true });
   };
@@ -97,7 +100,7 @@ function UserMenu({ collapsed }) {
         </div>
       )}
     >
-      <button type="button" className={`side-user${open ? ' side-user--open' : ''}`} aria-label={`Профиль: ${user.name}, ${roleLabel}`} title={collapsed ? user.name : undefined}>
+      <button type="button" className={`side-user${open ? ' side-user--open' : ''}`} aria-label={`Профиль: ${user.name}, ${roleLabel}`} title={user.name}>
         <span className="avatar" aria-hidden>{initials(user.name)}</span>
         <span className="side-user-text">
           <span className="side-user-name">{user.name}</span>
@@ -108,11 +111,12 @@ function UserMenu({ collapsed }) {
   );
 }
 
-function Sidebar({ items, collapsed, onToggle }) {
+function Sidebar({ items, collapsed, onToggle, openSection }) {
   const main = items.filter((s) => s.group !== 'ref');
   const ref = items.filter((s) => s.group === 'ref');
   const link = (s) => (
-    <NavLink key={s.key} to={s.path} className={({ isActive }) => `side-link${isActive ? ' side-link--on' : ''}`} title={collapsed ? s.label : undefined}>
+    <NavLink key={s.key} to={s.path} onClick={openSection}
+      className={({ isActive }) => `side-link${isActive ? ' side-link--on' : ''}`} title={collapsed ? s.label : undefined}>
       <span className="side-link-icon" aria-hidden>{s.icon}</span>
       <span className="side-link-label">{s.label}</span>
     </NavLink>
@@ -176,11 +180,12 @@ function MobileTop({ extra }) {
   );
 }
 
-function TabBar({ items }) {
+function TabBar({ items, openSection }) {
   return (
     <nav className="tabbar" aria-label="Разделы" style={{ gridTemplateColumns: `repeat(${items.length}, 1fr)` }}>
       {items.map((s) => (
-        <NavLink key={s.key} to={s.path} className={({ isActive }) => `tab${isActive ? ' tab--on' : ''}`}>
+        <NavLink key={s.key} to={s.path} onClick={openSection}
+          className={({ isActive }) => `tab${isActive ? ' tab--on' : ''}`}>
           <span className="tab-icon" aria-hidden>{s.icon}</span>
           <span className="tab-label">{s.short ?? s.label}</span>
         </NavLink>
@@ -189,7 +194,7 @@ function TabBar({ items }) {
   );
 }
 
-export default function AppLayout() {
+export default function AppLayout({ openSection }) {
   const { role, school, teacherId } = useSession();
   const { settings } = usePreferences();
   const { pathname } = useLocation();
@@ -214,17 +219,19 @@ export default function AppLayout() {
 
   return (
     <div className="shell" style={{ '--sider-w': desktop ? `${siderW}px` : '0px', '--tabbar-h': desktop ? '0px' : 'calc(64px + env(safe-area-inset-bottom, 0px))' }}>
-      {desktop && <Sidebar items={items} collapsed={collapsed} onToggle={toggle} />}
+      {desktop && <Sidebar items={items} collapsed={collapsed} onToggle={toggle} openSection={openSection} />}
       <div className="shell-main">
         {API_MODE === 'mock' && <DevBanner />}
         {!desktop && <MobileTop extra={extra} />}
         <main className="shell-content">
           {archived && <div className="info-banner" style={{ margin: 16 }}>Архив школы. Для ввода данных выберите текущую школу.</div>}
           {!archived && settings.remind && role === 'teacher' && teacherId && <Reminder />}
-          <Outlet key={school?.id} />
+          <TourProvider key={school?.id} enabled role={role} archived={archived}>
+            <Outlet />
+          </TourProvider>
         </main>
       </div>
-      {!desktop && <TabBar items={tabs} />}
+      {!desktop && <TabBar items={tabs} openSection={openSection} />}
     </div>
   );
 }

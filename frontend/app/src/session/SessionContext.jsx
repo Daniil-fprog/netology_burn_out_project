@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { clearSurveyDrafts } from '../surveys/drafts';
-import { clearWorkloadDrafts } from '../pages/workload/storage';
+import { clearSurveyDrafts, hasSurveyChanges } from '../surveys/drafts';
+import { clearWorkloadDrafts, hasWorkloadChanges } from '../pages/workload/storage';
 import { authApi } from '../api/endpoints';
 import { clearToken, getToken, setToken } from '../api/tokenStore';
 import { setUnauthorizedHandler } from '../api/http';
@@ -96,6 +96,9 @@ export function SessionProvider({ children }) {
       teacherId: school?.teacher_id ?? null,
       setSchoolId,
       ...base,
+      logout: () => {
+        if (!(hasSurveyChanges() || hasWorkloadChanges()) || window.confirm('При выходе несохранённые правки в этой вкладке удалятся. Выйти из аккаунта?')) logout();
+      },
     };
   }, [token, sessionQuery.isPending, sessionQuery.isError, sessionQuery.error, sessionQuery.data, schoolId, login, logout, register, setSchoolId, refresh]);
 

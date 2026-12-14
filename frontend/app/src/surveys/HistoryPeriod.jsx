@@ -1,22 +1,15 @@
 import { useState } from 'react';
 import dayjs from 'dayjs';
-import { Button, DatePicker } from 'antd';
+import { Button, DatePicker, Grid } from 'antd';
 import { CalendarOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
+import { dateKey, periodPresets, reportRange } from '../pages/reports/filters';
 
-export const dateKey = (date) => date.format('YYYY-MM-DD');
+export { dateKey };
 const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 
-function parseDate(value) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value ?? '')) return null;
-  const date = dayjs(value);
-  return date.isValid() && dateKey(date) === value && !date.isAfter(dayjs(), 'day') ? date : null;
-}
-
 export function historyRange(from, to) {
-  const start = parseDate(from);
-  const end = parseDate(to);
   const today = dayjs();
-  return start && end && !start.isAfter(end, 'day') ? [start, end] : [today.subtract(29, 'day'), today];
+  return reportRange(from, to, [today.subtract(29, 'day'), today]);
 }
 
 function DayCalendar({ range, onChange }) {
@@ -52,13 +45,10 @@ function DayCalendar({ range, onChange }) {
 }
 
 export default function HistoryPeriod({ range, onChange, calendarId, label }) {
+  const compact = !Grid.useBreakpoint().sm;
   const [showCalendar, setShowCalendar] = useState(false);
   const today = dayjs();
-  const presets = [
-    ['7 дней', today.subtract(6, 'day')],
-    ['30 дней', today.subtract(29, 'day')],
-    ['Этот месяц', today.startOf('month')],
-  ];
+  const presets = periodPresets(today);
   return (
     <div className="mera-history-period" role="group" aria-label={label}>
       <strong className="mera-history-period-label">{label}</strong>
@@ -66,7 +56,7 @@ export default function HistoryPeriod({ range, onChange, calendarId, label }) {
         <DatePicker.RangePicker
           aria-label={label}
           value={range}
-          format="D MMM YYYY"
+          format={compact ? 'DD.MM.YYYY' : 'D MMM YYYY'}
           allowClear={false}
           disabledDate={(date) => date.isAfter(today, 'day')}
           onChange={(dates) => { if (dates?.[0] && dates?.[1]) onChange(dates); }}
@@ -75,9 +65,9 @@ export default function HistoryPeriod({ range, onChange, calendarId, label }) {
           onClick={() => setShowCalendar(!showCalendar)}>Календарь</Button>
       </div>
       <div className="mera-history-presets" aria-label="Быстрый выбор периода" role="group">
-        {presets.map(([label, from]) => (
-          <Button key={label} size="small" aria-pressed={range[0].isSame(from, 'day') && range[1].isSame(today, 'day')}
-            onClick={() => onChange([from, today])}>{label}</Button>
+        {presets.map(([label, from, to]) => (
+          <Button key={label} size="small" aria-pressed={range[0].isSame(from, 'day') && range[1].isSame(to, 'day')}
+            onClick={() => onChange([from, to])}>{label}</Button>
         ))}
       </div>
       {showCalendar && (

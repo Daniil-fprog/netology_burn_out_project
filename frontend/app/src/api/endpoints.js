@@ -19,6 +19,9 @@ export const usersApi = {
 };
 
 export const schoolsApi = {
+  colleagues: (schoolId, page, opts) => request('GET', `${school(schoolId)}/colleagues`, {
+    ...opts, query: { page, page_size: 200 },
+  }),
   list: (opts) => request('GET', `${V1}/schools`, opts),
   create: (body) => request('POST', `${V1}/schools`, { body }),
   teachers: (schoolId, { subject, page = 1, pageSize = 50 } = {}, opts) => request('GET', `${school(schoolId)}/teachers`, {

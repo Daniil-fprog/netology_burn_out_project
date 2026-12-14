@@ -24,6 +24,22 @@ function teacherDirectory(schoolId) {
 
 export const useTeacherDirectory = (schoolId) => useQuery(teacherDirectory(schoolId));
 
+export function useColleagues(schoolId, teacherId) {
+  return useQuery({
+    queryKey: ['schools', schoolId, 'colleagues', teacherId],
+    enabled: Boolean(schoolId && teacherId),
+    queryFn: async ({ signal }) => {
+      const { items, total } = await schoolsApi.colleagues(schoolId, 1, { signal });
+      for (let page = 2; items.length < total; page++) {
+        const result = await schoolsApi.colleagues(schoolId, page, { signal });
+        if (!result.items.length) break;
+        items.push(...result.items);
+      }
+      return items.sort((a, b) => (a.full_name || '').localeCompare(b.full_name || '', 'ru'));
+    },
+  });
+}
+
 export function useProfileIndex(schools) {
   return useQueries({
     queries: schools.map(({ id }) => teacherDirectory(id)),
