@@ -179,7 +179,7 @@ function WeekSummary({ days, items, summary, selected }) {
 
 function TodaySurvey({ schoolId, today }) {
   const q = useSurveyResponses(schoolId, { dateFrom: today, dateTo: today, surveyCode: 'daily_checkin', pageSize: 5 });
-  const r = q.data?.items.find((x) => x.status !== 'deactivated');
+  const r = q.data?.items.find((x) => ['draft', 'approved'].includes(x.status));
   const state = r?.status === 'approved' ? 'done' : r ? 'draft' : 'none';
   return (
     <Card size="small" className={`today-survey today-survey--${state}`}>

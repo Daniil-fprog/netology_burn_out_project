@@ -1,3 +1,4 @@
+import WithdrawalActions from '../components/WithdrawalActions';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import dayjs from 'dayjs';
@@ -8,7 +9,7 @@ import {
   useSaveSurveyResponse, useSurvey, useSurveyList, useSurveyResponses,
 } from '../api/queries';
 import { PageHead } from '../components/common';
-import { SurveyForm, ToneChip, isAnswered } from '../components/SurveyQuestions';
+import { SurveyForm, ToneChip, consentLabel, isAnswered } from '../components/SurveyQuestions';
 
 const ORDER = ['daily', 'weekly', 'monthly'];
 const TAB_NAMES = { daily: 'День', weekly: 'Неделя', monthly: 'Месяц' };
@@ -36,17 +37,17 @@ export default function Surveys() {
   const list = useSurveyList(school?.id);
   const today = dayjs(list.data?.[0]?.available_on);
   const monthStart = fmtDate(today.startOf('month').isBefore(today.startOf('isoWeek')) ? today.startOf('month') : today.startOf('isoWeek'));
-  const recent = useSurveyResponses(school?.id, { dateFrom: monthStart, dateTo: fmtDate(today), pageSize: 100 }, { enabled: Boolean(teacherId && list.data) });
+  const recent = useSurveyResponses(school?.id, { dateFrom: monthStart, dateTo: fmtDate(today), teacherId, pageSize: 100 }, { enabled: Boolean(teacherId && list.data) });
   const save = useSaveSurveyResponse(school?.id);
 
   const tabs = useMemo(() => {
     const surveys = (list.data ?? []).filter((s) => s.is_current !== false);
     return ORDER.map((c) => surveys.find((s) => s.cadence === c)).filter(Boolean).map((s) => {
       const p = currentPeriod(s.cadence, dayjs(s.available_on));
-      const resp = recent.data?.items.find((r) => r.survey_code === s.code && r.period_start === p.start && r.status !== 'deactivated') ?? null;
+      const resp = recent.data?.items.find((r) => r.teacher_id === teacherId && r.survey_code === s.code && r.period_start === p.start && ['draft', 'approved'].includes(r.status)) ?? null;
       return { ...s, period: p, response: resp };
     });
-  }, [list.data, recent.data]);
+  }, [list.data, recent.data, teacherId]);
 
   const [code, setCode] = useState(null);
   const tab = tabs.find((t) => t.code === code) ?? tabs[0];
@@ -59,7 +60,7 @@ export default function Surveys() {
   useEffect(() => {
     if (response === undefined) return;
     setAnswers(response?.answers ?? {});
-    setConsent(Boolean(response));
+    setConsent(false);
     setEditing(!response);
   }, [tab?.code, tab?.period.start, response === undefined, response?.id, response?.lock_version, response?.status]);
 
@@ -67,14 +68,15 @@ export default function Surveys() {
   const missing = questions.filter((q) => q.required && !isAnswered(answers[q.id]));
   const approved = response?.status === 'approved';
   const readOnly = approved || (response && !editing);
+  const hasConsent = response ? response.consent_given === true : consent;
 
   const submit = async (send) => {
     if (missing.length) {
       message.warning(`Ответьте на обязательные вопросы — осталось ${missing.length}`);
       return;
     }
-    if (!response && !consent) {
-      message.warning('Отметьте согласие на обработку ответов');
+    if (!hasConsent && (send || !response)) {
+      message.warning(response ? 'Нельзя отправить анкету без согласия на обработку ответов.' : 'Отметьте согласие на обработку ответов');
       return;
     }
     const clean = Object.fromEntries(Object.entries(answers).filter(([, v]) => isAnswered(v)));
@@ -153,6 +155,7 @@ export default function Surveys() {
               </div>
             </div>
           )}
+          <WithdrawalActions response={response} disabled={save.isPending} />
         </>
       )}
       <Link to="/history" className="history-link history-link--side">
@@ -181,23 +184,26 @@ export default function Surveys() {
           {!approved && (
             <>
               <div className="consent-box">
-                <Checkbox checked={consent} disabled={Boolean(response)} onChange={(e) => setConsent(e.target.checked)}>
+                <Checkbox checked={hasConsent} disabled={Boolean(response)} onChange={(e) => setConsent(e.target.checked)}>
                   {response
-                    ? <>Согласие на обработку ответов дано {dayjs(response.consented_at).format('D MMMM в HH:mm')}.</>
+                    ? <>Согласие на обработку ответов {consentLabel(response)}.</>
                     : <><b>Согласен на обработку ответов.</b> Участие добровольное. Руководство видит только числовые оценки, без вашего текста. Это не оценка работы и не диагноз.</>}
                 </Checkbox>
               </div>
+              {response && !hasConsent && (
+                <Alert type="warning" showIcon message="Нельзя отправить анкету без согласия на обработку ответов." />
+              )}
               {readOnly ? (
                 <div className="form-actions">
                   <Button size="large" icon={<EditOutlined />} onClick={() => setEditing(true)}>Исправить</Button>
-                  <Button size="large" type="primary" loading={save.isPending} onClick={() => submit(true)}>Отправить</Button>
+                  <Button size="large" type="primary" disabled={!hasConsent} loading={save.isPending} onClick={() => submit(true)}>Отправить</Button>
                 </div>
               ) : (
                 <div className="form-actions">
                   <Button size="large" disabled={save.isPending} loading={save.isPending && !save.variables?.submit} onClick={() => submit(false)}>
                     Сохранить черновик
                   </Button>
-                  <Button size="large" type="primary" disabled={save.isPending} loading={save.isPending && save.variables?.submit} onClick={() => submit(true)}>
+                  <Button size="large" type="primary" disabled={save.isPending || !hasConsent} loading={save.isPending && save.variables?.submit} onClick={() => submit(true)}>
                     Отправить
                   </Button>
                 </div>

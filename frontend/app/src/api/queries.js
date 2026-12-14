@@ -47,6 +47,10 @@ export function useSchoolAdmin() {
         qc.invalidateQueries({ queryKey: ['session'] });
       },
     }),
+    changePeriod: useMutation({
+      mutationFn: ({ schoolId, teacherId, action, body }) => schoolsApi.changePeriod(schoolId, teacherId, action, body),
+      onSuccess: () => qc.invalidateQueries(),
+    }),
     transfer: useMutation({
       mutationFn: ({ schoolId, teacherId, body }) => schoolsApi.transfer(schoolId, teacherId, body),
       onSuccess: () => qc.invalidateQueries(),
@@ -172,6 +176,17 @@ export function useSaveSurveyResponse(schoolId) {
     onSettled: () => {
       qc.invalidateQueries({ queryKey: ['schools', schoolId, 'survey-responses'] });
       qc.invalidateQueries({ queryKey: ['schools', schoolId, 'analytics'] });
+    },
+  });
+}
+
+export function useWithdrawResponse(schoolId) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, action }) => surveysApi.withdraw(schoolId, id, action),
+    onSuccess: (item) => {
+      qc.setQueryData(['schools', schoolId, 'survey-responses', 'one', item.id], item);
+      return qc.invalidateQueries({ queryKey: ['schools', schoolId] });
     },
   });
 }

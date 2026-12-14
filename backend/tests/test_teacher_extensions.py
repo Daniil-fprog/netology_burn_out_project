@@ -67,7 +67,9 @@ def test_completion_period_starts_from_teacher_creation_date(
     db_session,
     test_user,
     auth_headers,
+    monkeypatch,
 ):
+    monkeypatch.setattr("app.api.routers.workload_analytic.current_local_date", lambda: date(2026, 12, 14))
     role = RoleModel(code=RoleCode.TEACHER, name=RoleCode.TEACHER)
     school = SchoolModel(name="Школа нового преподавателя")
     db_session.add_all([role, school])
@@ -139,8 +141,15 @@ def test_completion_period_starts_from_teacher_creation_date(
         "monthly": 0,
     }
     assert result["completed"] == 1
-    assert result["expected"] == {"daily": 6, "weekly": 2, "monthly": 1}
+    assert result["expected"] == {"daily": 6, "weekly": 1, "monthly": 0}
     assert "completion_rate" not in result
+
+    future_end = client.get(
+        f"/api/v1/schools/{school.id}/survey-analytics/completion",
+        headers=auth_headers,
+        params={"date_from": "2026-12-01", "date_to": "2026-12-31"},
+    )
+    assert future_end.json()["items"][0]["expected"] == {"daily": 8, "weekly": 2, "monthly": 0}
 
     before_creation = client.get(
         f"/api/v1/schools/{school.id}/survey-analytics/completion",
@@ -407,7 +416,29 @@ def test_survey_response_approve_and_admin_deactivate(
     assert analyses[0].stale is True
     assert analyses[1].stale is False
 
-    # Approve only changes the status; answers were saved atomically during creation.
+    # A timestamp alone cannot authorize submission of an existing draft.
+    draft = db_session.get(SurveyResponseModel, response_id)
+    draft.consent_given = False
+    db_session.commit()
+    assert draft.consented_at is not None
+    blocked = client.post(
+        f"/api/v1/schools/{school.id}/survey-responses/{response_id}/approve",
+        headers=auth_headers,
+        json={"status": "approved"},
+    )
+    assert blocked.status_code == 409
+    assert "согласия" in blocked.json()["detail"]
+    db_session.refresh(draft)
+    assert draft.status == SurveyResponseStatus.DRAFT
+    assert draft.approved_at is None
+    assert not db_session.query(AuditEventModel).filter_by(
+        entity_id=response_id, action=AuditAction.APPROVE,
+    ).count()
+
+    # Legacy consent may have no recorded timestamp.
+    draft.consent_given = True
+    draft.consented_at = None
+    db_session.commit()
     approve_response = client.post(
         f"/api/v1/schools/{school.id}/survey-responses/{response_id}/approve",
         headers=auth_headers,
@@ -417,6 +448,7 @@ def test_survey_response_approve_and_admin_deactivate(
     approved = approve_response.json()
     assert approved["status"] == SurveyResponseStatus.APPROVED
     assert approved["consent_given"] is True
+    assert approved["consented_at"] is None
     assert approved["approved_at"] is not None
     assert approved["answers"] == corrected_answers
 
@@ -571,6 +603,27 @@ def test_survey_response_approve_and_admin_deactivate(
     assert deactivate_response.status_code == 200
     assert deactivate_response.json()["status"] == SurveyResponseStatus.DEACTIVATED
 
+    filters = {"teacher_id": teacher.id, "survey_code": exported_rows[0]["survey_code"]}
+    url = f"{root}/surveys/exports"
+    def export(fmt, **params):
+        return client.get(url, headers=admin_headers, params={"format": fmt, **filters, **params})
+
+    assert export("json").json() == []
+    assert export("json", status="invalid").status_code == 422
+    assert export("json", teacher_id="unknown").status_code == 404
+    assert export("json", status="deactivated", survey_code="weekly_reflection").json() == []
+    filtered = export("json", status="deactivated").json()
+    assert len(filtered) == 1 and filtered[0]["status"] == "deactivated"
+    assert "today_workload_feeling" not in filtered[0]
+    assert response_id in export("csv", status="deactivated").text
+    assert response_id not in export("csv", status="draft").text
+    filtered_book = load_workbook(BytesIO(export("xlsx", status="deactivated").content))
+    assert "Еженедельные" not in filtered_book.sheetnames
+    assert filtered_book["Ежедневные"].max_row == 6
+    assert filtered_book["Ежедневные"]["L6"].value == "Деактивирована"
+    assert filtered_book["Реестр анкет"]["L6"].value == "Деактивирована"
+    empty = load_workbook(BytesIO(export("xlsx", status="draft").content))
+    assert empty["Сводка"]["B6"].value == 0
     assert_private(deactivate_response.json())
     repeated = client.post(
         f"{detail}/approve", headers=admin_headers, json={"status": "deactivated"}
@@ -769,11 +822,20 @@ def test_me_limits_schools_and_returns_roles(client, db_session, test_user, auth
 def test_expected_surveys_at_month_and_week_boundaries():
     from app.api.routers.workload_analytic import expected_surveys
 
+    assert expected_surveys(date(2026, 12, 1), date(2026, 12, 14)) == {
+        "daily": 10, "weekly": 2, "monthly": 0
+    }
+    assert expected_surveys(date(2026, 12, 25), date(2026, 12, 25)) == {
+        "daily": 1, "weekly": 1, "monthly": 1
+    }
+    assert expected_surveys(date(2026, 12, 26), date(2026, 12, 31)) == {
+        "daily": 4, "weekly": 0, "monthly": 0
+    }
     assert expected_surveys(date(2026, 1, 31), date(2026, 2, 1)) == {
-        "daily": 0, "weekly": 1, "monthly": 2
+        "daily": 0, "weekly": 0, "monthly": 0
     }
     assert expected_surveys(date(2026, 12, 31), date(2027, 1, 4)) == {
-        "daily": 3, "weekly": 2, "monthly": 2
+        "daily": 3, "weekly": 1, "monthly": 0
     }
 
 
@@ -912,7 +974,7 @@ def test_work_type_sheet_separates_teachers_and_counts_other_hours():
     assert [c.value for c in ws[6][2:8]] == ["В школе", "Дома", "Итого"] * 2
     assert [c.value for c in ws[7][1:8]] == ["A", 6, 1, 7.5, 0, 0, 0]
     assert [c.value for c in ws[8][1:8]] == ["B", 0, 0, 0, 0, 2, 2]
-    assert [c.value for c in ws[9][1:8]] == ["Итого по школе", 6, 1, 7.5, 0, 2, 2]
+    assert [c.value for c in ws[9][1:8]] == ["Итого по выборке", 6, 1, 7.5, 0, 2, 2]
 
     assert [c.value for c in ws[7][8:11]] == [7.5, Decimal("7.2"), Decimal("0.3")]
     assert ws["N7"].value == "Выше ориентира"

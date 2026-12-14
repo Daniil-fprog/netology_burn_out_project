@@ -53,6 +53,7 @@ HOURS_PER_DAY = Decimal(WEEKLY_REFERENCE) / len(WORKDAYS)
 EXCLUDED_DAY_TYPES = (DayType.WEEKEND, DayType.VACATION, DayType.SICK_LEAVE)
 
 # Самочувствие. Первый порог включает умеренную нагрузку, второй — высокую.
+SURVEY_WEEKDAY = 4  # Пятница, понедельник — 0.
 MIN_ANSWERS = 3
 LOW_THRESHOLD = 3
 HIGH_THRESHOLD = 4

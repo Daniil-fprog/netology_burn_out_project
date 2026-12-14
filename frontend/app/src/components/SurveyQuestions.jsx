@@ -7,8 +7,16 @@ export const CADENCE_LABELS = { daily: 'Ежедневная', weekly: 'Ежен
 export const RESPONSE_STATUS = {
   draft: { label: 'черновик', cls: 'st-draft' },
   approved: { label: 'отправлена', cls: 'st-approved' },
+  withdrawn: { label: 'отозвана', cls: 'st-deactivated' },
   deactivated: { label: 'деактивирована', cls: 'st-deactivated' },
 };
+
+export function consentLabel(response) {
+  if (response.consent_revoked_at) return `отозвано ${dayjs(response.consent_revoked_at).format('D MMMM YYYY, HH:mm')}`;
+  if (response.consent_given !== true) return 'не дано';
+  const date = response.consented_at && dayjs(response.consented_at);
+  return date && date.isValid() ? `дано ${date.format('D MMMM YYYY, HH:mm')}` : 'дано (дата не указана)';
+}
 
 export function ResponseStatus({ status }) {
   const s = RESPONSE_STATUS[status] ?? { label: status, cls: '' };

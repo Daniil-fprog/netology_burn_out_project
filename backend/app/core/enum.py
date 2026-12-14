@@ -51,6 +51,7 @@ class SurveyCadence(str, Enum):
 class SurveyResponseStatus(str, Enum):
     DRAFT = "draft"
     APPROVED = "approved"
+    WITHDRAWN = "withdrawn"
     DEACTIVATED = "deactivated"
 
 

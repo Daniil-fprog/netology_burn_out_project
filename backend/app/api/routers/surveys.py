@@ -28,6 +28,7 @@ from app.core.access import (
     require_teacher_access,
     find_user_teacher_in_school,
     get_teacher_id_filter,
+    get_teacher_in_school,
     user_role_codes,
 )
 from app.db.database import get_db
@@ -263,7 +264,7 @@ def approve_response(
     if data.status == SurveyResponseStatus.APPROVED:
         require_school_access(db, user.id, school_id, {RoleCode.TEACHER})
         own_teacher = require_own_teacher(db, user.id, school_id)
-        item = get_response(db, school_id, response_id)
+        item = get_response(db, school_id, response_id, lock=True)
         if item.teacher_id != own_teacher.id:
             raise HTTPException(status_code=404, detail="Ответ не найден")
         require_survey_open(item.cadence, current_local_date(), item.period_start)
@@ -273,13 +274,20 @@ def approve_response(
                 status_code=409,
                 detail="Подтвердить можно только черновик",
             )
+        if item.consent_given is not True:
+            raise HTTPException(
+                status_code=409,
+                detail="Нельзя отправить анкету без согласия на обработку ответов.",
+            )
         item.status = SurveyResponseStatus.APPROVED
         item.approved_at = datetime.now(timezone.utc)
         action = AuditAction.APPROVE
     else:
         require_school_access(db, user.id, school_id, {RoleCode.SYSTEM_ADMIN})
-        item = get_response(db, school_id, response_id)
+        item = get_response(db, school_id, response_id, lock=True)
         own_teacher = find_user_teacher_in_school(db, user.id, school_id)
+        if item.status == SurveyResponseStatus.WITHDRAWN:
+            raise HTTPException(409, "Анкета уже отозвана")
         if item.status == SurveyResponseStatus.DEACTIVATED:
             return response_dict(item, own_teacher is not None and own_teacher.id == item.teacher_id)
         item.status = SurveyResponseStatus.DEACTIVATED
@@ -312,7 +320,7 @@ def correct_response(
 
     require_school_access(db, user.id, school_id, {RoleCode.TEACHER})
     own_teacher = require_own_teacher(db, user.id, school_id)
-    item = get_response(db, school_id, response_id)
+    item = get_response(db, school_id, response_id, lock=True)
     if item.teacher_id != own_teacher.id:
         raise HTTPException(status_code=404, detail="Ответ не найден")
     require_survey_open(item.cadence, current_local_date(), item.period_start)
@@ -432,6 +440,9 @@ def export_surveys(
     format: str = Query("xlsx", pattern="^(xlsx|csv|json)$"),
     date_from: date | None = None,
     date_to: date | None = None,
+    teacher_id: str | None = None,
+    survey_code: str | None = None,
+    status: SurveyResponseStatus | None = None,
     db: Session = Depends(get_db),
     user: UserModel = Depends(get_current_user),
 ):
@@ -447,8 +458,14 @@ def export_surveys(
         raise HTTPException(status_code=422, detail="date_from позже date_to")
     q = db.query(SurveyResponseModel).filter_by(
         school_id=school_id,
-        status=SurveyResponseStatus.APPROVED,
+        consent_revoked_at=None,
+        status=status or SurveyResponseStatus.APPROVED,
     )
+    if teacher_id is not None:
+        get_teacher_in_school(db, school_id, teacher_id)
+        q = q.filter(SurveyResponseModel.teacher_id == teacher_id)
+    if survey_code is not None:
+        q = q.join(SurveyTemplateModel).filter(SurveyTemplateModel.code == survey_code)
     if date_from:
         q = q.filter(SurveyResponseModel.assessment_date >= date_from)
     if date_to:
@@ -463,7 +480,10 @@ def export_surveys(
         start = date_from.strftime("%d.%m.%Y") if date_from else "с_начала"
         end = date_to.strftime("%d.%m.%Y") if date_to else "по_настоящее_время"
         filename = f"Отчет_{name}_{start}_{end}.xlsx"
-        output = build_report(db, school_id, date_from, date_to, responses)
+        output = build_report(
+            db, school_id, date_from, date_to, responses,
+            teacher_id=teacher_id, survey_code=survey_code, status=status,
+        )
     else:
         rows = []
         for item in responses:
@@ -482,6 +502,7 @@ def export_surveys(
                     if item.consented_at
                     else None,
                     **{k: safe_cell(v) for k, v in data["answers"].items()},
+                    "status": item.status,
                 }
             )
     db.add(
@@ -491,7 +512,10 @@ def export_surveys(
             entity_type=AuditEntityType.SURVEYS,
             school_id=school_id,
             purpose=SurveyExportPurpose.RESPONSES,
-            changes={"format": format, "rows": len(responses)},
+            changes={
+                "format": format, "rows": len(responses), "teacher_id": teacher_id,
+                "survey_code": survey_code, "status": status or SurveyResponseStatus.APPROVED,
+            },
         )
     )
     db.commit()
@@ -506,6 +530,7 @@ def export_surveys(
         if rows
         else [
             "response_id",
+            "status",
             "teacher_key",
             "survey_code",
             "survey_version",
@@ -541,3 +566,46 @@ def export_surveys(
 # Starlette resolves equal-method routes in declaration order. Static endpoints
 # such as /surveys/exports must precede the /surveys/{code} catalog route.
 router.routes.sort(key=lambda route: route.path.count("{"))
+
+
+def _withdraw(db, user, school_id, response_id, *, revoke):
+    require_school_access(db, user.id, school_id, {RoleCode.TEACHER})
+    teacher = find_user_teacher_in_school(db, user.id, school_id)
+    item = get_response(db, school_id, response_id, lock=True)
+    if not teacher or item.teacher_id != teacher.id:
+        raise HTTPException(404, "Ответ не найден")
+    now = datetime.now(timezone.utc)
+    if revoke:
+        if item.consent_revoked_at:
+            return response_dict(item, True)
+        if not item.consent_given:
+            raise HTTPException(409, "Согласие не предоставлено")
+        item.consent_given = False
+        item.consent_revoked_at = now
+    elif item.status == SurveyResponseStatus.WITHDRAWN:
+        return response_dict(item, True)
+    elif item.status != SurveyResponseStatus.APPROVED:
+        raise HTTPException(409, "Отозвать можно только отправленную анкету")
+    item.status = SurveyResponseStatus.WITHDRAWN
+    item.withdrawn_at = item.withdrawn_at or now
+    for analysis in item.analyses:
+        analysis.stale = True
+    db.add(AuditEventModel(
+        actor_id=user.id, action=AuditAction.REVOKE, entity_type=AuditEntityType.SURVEY_RESPONSE,
+        entity_id=item.id, school_id=school_id, purpose="revoke_consent" if revoke else "withdraw",
+        changes={"status": item.status, "consent_given": item.consent_given},
+    ))
+    db.commit()
+    return response_dict(item, True)
+
+
+@router.post("/schools/{school_id}/survey-responses/{response_id}/withdraw")
+def withdraw_response(school_id: str, response_id: str, db: Session = Depends(get_db),
+                      user: UserModel = Depends(get_current_user)):
+    return _withdraw(db, user, school_id, response_id, revoke=False)
+
+
+@router.post("/schools/{school_id}/survey-responses/{response_id}/revoke-consent")
+def revoke_consent(school_id: str, response_id: str, db: Session = Depends(get_db),
+                   user: UserModel = Depends(get_current_user)):
+    return _withdraw(db, user, school_id, response_id, revoke=True)

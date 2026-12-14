@@ -1,6 +1,6 @@
 """Analytics endpoints combining teacher workload and survey responses."""
 
-from datetime import date
+from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session, selectinload
@@ -13,6 +13,7 @@ from app.core.access import (
     require_school_access,
     require_teacher_access,
 )
+from app.core.config import SURVEY_WEEKDAY, WORKDAYS
 from app.core.enum import SurveyCadence, SurveyResponseStatus
 from app.core.security import get_current_user
 from app.db.database import get_db
@@ -22,7 +23,7 @@ from app.models import (
     TeacherModel,
     UserModel,
 )
-from app.services.survey_service import response_dict
+from app.services.survey_service import current_local_date, response_dict, survey_open
 from app.services.workload_analytic_service import pseudo
 from app.services.workload_service import calculate_workload
 
@@ -31,17 +32,21 @@ router = APIRouter(tags=["Workload analytics"])
 
 
 def expected_surveys(start: date, end: date) -> dict[str, int]:
-    """Будни и затронутые календарные недели и месяцы, включая границы."""
+    """Будни, пятницы и последние пятницы месяцев в интервале включительно."""
     if start > end:
         return {"daily": 0, "weekly": 0, "monthly": 0}
     days = (end - start).days + 1
     weeks, remainder = divmod(days, 7)
+    fridays = range((SURVEY_WEEKDAY - start.weekday()) % 7, days, 7)
     return {
-        "daily": weeks * 5 + sum(
-            (start.weekday() + i) % 7 < 5 for i in range(remainder)
+        "daily": weeks * len(WORKDAYS) + sum(
+            (start.weekday() + i) % 7 in WORKDAYS for i in range(remainder)
         ),
-        "weekly": (start.weekday() + days - 1) // 7 + 1,
-        "monthly": (end.year - start.year) * 12 + end.month - start.month + 1,
+        "weekly": len(fridays),
+        "monthly": sum(
+            survey_open(SurveyCadence.MONTHLY, start + timedelta(days=offset))
+            for offset in fridays
+        ),
     }
 
 
@@ -50,18 +55,13 @@ def expected_for_periods(teacher, start, end):
                for p in teacher.previous_periods]
     periods.append((teacher.started_on or teacher.created_at.date(), teacher.ended_on or end))
     result = {"daily": 0, "weekly": 0, "monthly": 0}
-    last = None
     for first, final in periods:
         a, b = max(first, start), min(final, end)
         if a > b:
             continue
         counts = expected_surveys(a, b)
-        if last:
-            counts["weekly"] -= int(last.isocalendar()[:2] == a.isocalendar()[:2])
-            counts["monthly"] -= int((last.year, last.month) == (a.year, a.month))
         for key in result:
             result[key] += counts[key]
-        last = b
     return result
 
 
@@ -87,6 +87,7 @@ def completion(
         teacher_query = teacher_query.filter_by(id=teacher_id)
     teachers = teacher_query.all()
     items = []
+    through = min(date_to, current_local_date())
     for teacher in teachers:
         calculation_date_from = date_from if teacher.started_on else max(date_from, teacher.created_at.date())
         counts = {cadence: 0 for cadence in SurveyCadence}
@@ -111,7 +112,7 @@ def completion(
                 "teacher_key": pseudo(teacher.id),
                 "completed": completed,
                 "by_cadence": counts,
-                "expected": expected_for_periods(teacher, date_from, date_to),
+                "expected": expected_for_periods(teacher, date_from, through),
             }
         )
     return {"date_from": date_from, "date_to": date_to, "items": items}

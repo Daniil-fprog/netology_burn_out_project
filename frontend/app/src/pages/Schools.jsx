@@ -2,7 +2,7 @@ import dayjs from 'dayjs';
 import { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Alert, App, AutoComplete, DatePicker, Button, Card, Drawer, Empty, Grid, Form, Input, Modal, Select, Skeleton, Tag,
+  Alert, App, AutoComplete, Checkbox, DatePicker, Button, Card, Drawer, Empty, Grid, Form, Input, Modal, Select, Skeleton, Tag,
 } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import { useSession } from '../session/SessionContext';
@@ -62,6 +62,62 @@ function TransferTeacher({ teacher }) {
   );
 }
 
+const archiveReasons = ['Увольнение', 'Окончание трудового договора', 'Временное прекращение работы', 'Другое'];
+
+function TeacherPeriod({ teacher }) {
+  const { school } = useSession();
+  const { message } = App.useApp();
+  const { changePeriod } = useSchoolAdmin();
+  const [open, setOpen] = useState(false);
+  const [form] = Form.useForm();
+  const archive = teacher.is_active;
+  const label = archive ? 'Архивировать' : 'Восстановить';
+  const dateField = archive ? 'ended_on' : 'started_on';
+  const disabledDate = (d) => d.isAfter(dayjs(), 'day')
+    || (!archive && !d.isAfter(teacher.ended_on, 'day'));
+  const submit = async (values) => {
+    try {
+      await changePeriod.mutateAsync({
+        schoolId: school.id, teacherId: teacher.id, action: archive ? 'archive' : 'restore',
+        body: { ...values, [dateField]: values[dateField].format('YYYY-MM-DD') },
+      });
+      setOpen(false);
+      message.success(archive ? 'Профиль перенесён в архив' : 'Профиль восстановлен');
+    } catch (e) {
+      message.error(e.message);
+    }
+  };
+  return (
+    <>
+      <Button danger={archive} onClick={() => setOpen(true)}>{label}</Button>
+      <Modal open={open} title={`${label} профиль · ${teacher.full_name || teacher.external_id}`}
+        onCancel={() => !changePeriod.isPending && setOpen(false)} onOk={() => form.submit()}
+        confirmLoading={changePeriod.isPending} okText={label} okButtonProps={{ danger: archive }}
+        cancelText="Отмена" destroyOnHidden>
+        <p>{school.name}</p>
+        <Form form={form} layout="vertical" preserve={false} onFinish={submit} disabled={changePeriod.isPending}
+          initialValues={{ [dateField]: disabledDate(dayjs()) ? undefined : dayjs(), revoke_access: false }}>
+          <Form.Item name={dateField} label={archive ? 'Последний день работы включительно' : 'Первый день нового периода'}
+            rules={[{ required: true, message: 'Выберите дату' }]}>
+            <DatePicker format="DD.MM.YYYY" disabledDate={disabledDate} allowClear={false} />
+          </Form.Item>
+          {archive && <>
+            <Form.Item name="archive_reason" label="Причина" rules={[{ required: true, message: 'Выберите причину' }]}>
+              <Select options={archiveReasons.map((value) => ({ value, label: value }))} />
+            </Form.Item>
+            {teacher.user_id != null && <Form.Item name="revoke_access" valuePropName="checked">
+              <Checkbox>Также отозвать доступ учётной записи к этой школе</Checkbox>
+            </Form.Item>}
+          </>}
+          <Alert type="info" showIcon message={archive
+            ? 'Заполнение журналов и анкет прекратится сразу. История, аналитика и роли сохранятся.'
+            : 'Новый период должен начаться после последнего дня работы. Если доступ к школе отозван, выдайте его отдельно в разделе «Пользователи».'} />
+        </Form>
+      </Modal>
+    </>
+  );
+}
+
 function TeacherCard({ teacher, canAnalytics, userName }) {
   const { role } = useSession();
   const navigate = useNavigate();
@@ -73,13 +129,19 @@ function TeacherCard({ teacher, canAnalytics, userName }) {
       <div className="side-card-note">
         Учётная запись: {teacher.user_id ? <b>{userName ?? 'связана'}</b> : 'не связана'}.
         {teacher.ended_on && <div>Архив · последний день работы {dayjs(teacher.ended_on).format('DD.MM.YYYY')}</div>}
+        {teacher.archive_reason && <div>Причина · {teacher.archive_reason}</div>}
+        {teacher.previous_periods?.map((period) => (
+          <div key={period.start}>{dayjs(period.start).format('DD.MM.YYYY')} — {dayjs(period.end).format('DD.MM.YYYY')}
+            {period.archive_reason && ` · ${period.archive_reason}`}</div>
+        ))}
         {teacher.is_active && teacher.started_on && <div>Работает с {dayjs(teacher.started_on).format('DD.MM.YYYY')}</div>}
         {!teacher.is_active && !teacher.ended_on && <> Профиль деактивирован.</>}
       </div>
       {canAnalytics && (
-        <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 12 }}>
           {role === 'system_admin' && teacher.is_active && teacher.user_id != null && <TransferTeacher teacher={teacher} />}
           <Button onClick={() => navigate(`/analytics/teachers/${teacher.id}`)}>Аналитика</Button>
+          {role === 'system_admin' && (teacher.is_active || teacher.ended_on) && <TeacherPeriod teacher={teacher} />}
         </div>
       )}
     </Card>
@@ -197,7 +259,7 @@ function SchoolDirectory({ initialTeacherId }) {
   const [pagination, setPg] = useState(null);
   const pg = pagination ?? { page: Math.floor(Math.max(0, initialIndex) / 20) + 1, pageSize: 20 };
   const [selection, setSelected] = useState();
-  const selected = selection === undefined ? all.data?.items[initialIndex] : selection;
+  const selected = selection === undefined ? all.data?.items[initialIndex] : all.data?.items.find((t) => t.id === selection?.id) ?? selection;
   const [adding, setAdding] = useState(null);
 
   const teachers = useTeachers(school?.id, { subject, ...pg });

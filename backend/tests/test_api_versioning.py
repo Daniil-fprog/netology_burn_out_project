@@ -48,12 +48,13 @@ def test_standalone_survey_consent_endpoints_are_removed(client):
     assert paths.isdisjoint(removed_paths)
 
 
-def test_submit_and_withdraw_routes_are_replaced_by_approve(client):
+def test_approve_withdraw_and_consent_routes(client):
     schema_paths = client.get("/openapi.json").json()["paths"]
     paths = set(schema_paths)
     assert "/api/v1/schools/{school_id}/survey-responses/{response_id}/approve" in paths
     assert "/api/v1/schools/{school_id}/survey-responses/{response_id}/submit" not in paths
-    assert "/api/v1/schools/{school_id}/survey-responses/{response_id}/withdraw" not in paths
+    assert "/api/v1/schools/{school_id}/survey-responses/{response_id}/withdraw" in paths
+    assert "/api/v1/schools/{school_id}/survey-responses/{response_id}/revoke-consent" in paths
     response_path = "/api/v1/schools/{school_id}/survey-responses/{response_id}"
     assert "patch" not in schema_paths[response_path]
     assert (

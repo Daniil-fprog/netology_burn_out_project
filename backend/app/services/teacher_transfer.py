@@ -12,7 +12,7 @@ from app.core.enum import AuditAction, AuditEntityType, RoleCode
 from app.models import (
     AuditEventModel, DailyWorkLogModel, SurveyResponseModel, TeacherModel, UserSchoolAccessModel,
 )
-from app.schemas.teacher import TeacherTransfer
+from app.schemas.teacher import TeacherArchive, TeacherTransfer
 from app.services.survey_service import current_local_date
 
 
@@ -44,11 +44,7 @@ def transfer_teacher(db: Session, school_id: str, teacher_id: str, data: Teacher
         raise HTTPException(409, "Этот код уже занят в новой школе")
 
     # A same-day transfer freezes records already entered today in the source school.
-    bounds = []
-    for model, column in ((DailyWorkLogModel, DailyWorkLogModel.work_date),
-                          (SurveyResponseModel, SurveyResponseModel.assessment_date)):
-        bounds.extend(db.query(func.min(column), func.max(column)).filter(model.teacher_id == source.id).one())
-    dates = [d for d in bounds if d]
+    dates = _record_dates(db, source)
     if dates and max(dates) > day:
         raise HTTPException(409, "В прежней школе есть записи позже даты перевода")
     start = source.started_on or min([source.created_at.date(), *dates])
@@ -68,10 +64,7 @@ def transfer_teacher(db: Session, school_id: str, teacher_id: str, data: Teacher
         source.is_active = False
         db.flush()
         if target:
-            target.previous_periods = [*target.previous_periods, {
-                "start": target.started_on.isoformat(), "end": target.ended_on.isoformat(),
-                "subject": target.subject, "external_id": target.external_id,
-            }]
+            _remember_period(target)
         else:
             target = TeacherModel(school_id=data.school_id, user_id=uid)
             db.add(target)
@@ -101,3 +94,78 @@ def transfer_teacher(db: Session, school_id: str, teacher_id: str, data: Teacher
         db.rollback()
         raise HTTPException(409, "Профиль или доступ изменился. Обновите список педагогов") from exc
     return {"id": target.id, "school_id": target.school_id, "started_on": target.started_on}
+
+
+def _record_dates(db, source):
+    bounds = []
+    for model, column in ((DailyWorkLogModel, DailyWorkLogModel.work_date),
+                          (SurveyResponseModel, SurveyResponseModel.assessment_date)):
+        bounds.extend(db.query(func.min(column), func.max(column)).filter(model.teacher_id == source.id).one())
+    return [d for d in bounds if d]
+
+
+
+def _remember_period(profile):
+    profile.previous_periods = [*profile.previous_periods, {
+        "start": profile.started_on.isoformat(), "end": profile.ended_on.isoformat(),
+        "subject": profile.subject, "external_id": profile.external_id,
+        **({"archive_reason": profile.archive_reason} if profile.archive_reason else {}),
+    }]
+    profile.archive_reason = None
+
+
+def change_period(db, school_id, teacher_id, data, actor_id):
+    profile = db.query(TeacherModel).filter_by(
+        school_id=school_id, id=teacher_id
+    ).with_for_update().first()
+    if not profile:
+        raise HTTPException(404, "Педагог не найден в этой школе")
+    uid = profile.user_id
+    archive = isinstance(data, TeacherArchive)
+    today = current_local_date()
+    if archive:
+        if not profile.is_active:
+            raise HTTPException(409, "Профиль уже в архиве")
+        dates = _record_dates(db, profile)
+        start = profile.started_on or min([profile.created_at.date(), *dates])
+        if not start <= data.ended_on <= today:
+            raise HTTPException(422, "Выберите дату от начала работы до сегодняшнего дня")
+        if dates and max(dates) > data.ended_on:
+            raise HTTPException(409, "Есть журналы или анкеты позже выбранной даты")
+        profile.started_on = start
+        profile.ended_on = data.ended_on
+        profile.archive_reason = data.archive_reason
+        profile.is_active = False
+        if data.revoke_access and uid is not None:
+            link = db.query(UserSchoolAccessModel).filter_by(user_id=uid, school_id=school_id).first()
+            if link:
+                db.add(AuditEventModel(
+                    actor_id=actor_id, action=AuditAction.REVOKE, entity_type=AuditEntityType.USER_SCHOOL_ACCESS,
+                    school_id=school_id, entity_id=link.id, changes={"user_id": uid},
+                ))
+                db.delete(link)
+    else:
+        if profile.is_active or not profile.ended_on or not profile.started_on:
+            raise HTTPException(409, "Для восстановления нужен завершённый период работы")
+        if not profile.ended_on < data.started_on <= today:
+            raise HTTPException(422, "Дата начала должна быть после последнего дня работы и не позже сегодня")
+        if uid is not None and db.query(TeacherModel).filter(
+            TeacherModel.user_id == uid, TeacherModel.id != teacher_id,
+            TeacherModel.is_active.is_(True) | (TeacherModel.ended_on >= data.started_on),
+        ).first():
+            raise HTTPException(409, "Есть действующий профиль или пересечение периодов в другой школе")
+        _remember_period(profile)
+        profile.started_on = data.started_on
+        profile.ended_on = None
+        profile.is_active = True
+    db.add(AuditEventModel(
+        actor_id=actor_id, action=AuditAction.UPDATE, entity_type=AuditEntityType.TEACHER,
+        entity_id=teacher_id, school_id=school_id, purpose="archive" if archive else "restore",
+        changes=data.model_dump(mode="json"),
+    ))
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Профиль изменился. Обновите список педагогов") from exc
+    return {"id": teacher_id, "is_active": profile.is_active}

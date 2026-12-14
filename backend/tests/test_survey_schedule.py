@@ -72,3 +72,16 @@ def test_teacher_friday_window(client, db_session, test_user, auth_headers, monk
         assert post(f"/{rid}/approve", {"status": "approved"}).status_code == 409
         today = date(2026, 12, 25)
         assert post(f"/{rid}/approve", {"status": "approved"}).status_code == 200
+        revoked = post(f"/{rid}/revoke-consent", {}).json()
+        assert revoked["status"] == "withdrawn" and not revoked["consent_given"]
+        assert revoked["consented_at"] == response.json()["consented_at"]
+        assert revoked["answers"] == {} and revoked["text_analyses"] == []
+        assert post(f"/{rid}/approve", {"status": "approved"}).status_code == 409
+        assert post(f"/{rid}/corrections", correction).status_code == 409
+        assert post("", {**payload, "consent_given": False}).status_code == 422
+        replacement = post("", payload)
+        assert replacement.status_code == 201 and replacement.json()["id"] != rid
+        today = date(2026, 12, 26)
+        assert post(f"/{replacement.json()['id']}/revoke-consent", {}).status_code == 200
+        assert post("", payload).status_code == 403
+        today = date(2026, 12, 25)

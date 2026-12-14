@@ -45,7 +45,7 @@ function TextCell({ r, own }) {
   return <ToneChip analyses={r.text_analyses} short />;
 }
 
-function ReportButton({ schoolId, schoolName, range }) {
+function ReportButton({ schoolId, schoolName, range, filters }) {
   const { message } = App.useApp();
   const mobile = !Grid.useBreakpoint().md;
   const [exporting, setExporting] = useState(false);
@@ -53,7 +53,7 @@ function ReportButton({ schoolId, schoolName, range }) {
   const doExport = async (format) => {
     setExporting(true);
     try {
-      const blob = await surveysApi.export(schoolId, { format, dateFrom: fmtDate(range[0]), dateTo: fmtDate(range[1]) });
+      const blob = await surveysApi.export(schoolId, { ...filters, format, dateFrom: fmtDate(range[0]), dateTo: fmtDate(range[1]) });
       const name = schoolName.trim().replace(/[\\/:*?"<>|\s\x00-\x1f]+/g, '_');
       const filename = format === 'xlsx'
         ? `Отчет_${name}_${range[0].format('DD.MM.YYYY')}_${range[1].format('DD.MM.YYYY')}.xlsx`
@@ -81,20 +81,15 @@ function ReportButton({ schoolId, schoolName, range }) {
   );
 }
 
-function ResponsesTab({ schoolId, range, setRange, isTeacher, canExport, teacherName, teacherOptions }) {
+function ResponsesTab({ schoolId, range, setRange, isTeacher, canExport, teacherName, teacherOptions, filters, setFilter }) {
   const navigate = useNavigate();
   const mobile = !Grid.useBreakpoint().md;
-  const [params, setParams] = useSearchParams();
   const [pg, setPg] = useState({ page: 1, pageSize: 20 });
-  const surveyCode = params.get('survey') ?? undefined;
-  const status = params.get('status') ?? undefined;
-  const teacherId = params.get('teacher') ?? undefined;
+  const { surveyCode, status, teacherId } = filters;
   const surveys = useSurveyList(schoolId, { catalog: true });
 
-  const setFilter = (k, v) => {
-    const next = new URLSearchParams(params);
-    if (v) next.set(k, v); else next.delete(k);
-    setParams(next, { replace: true });
+  const changeFilter = (key, value) => {
+    setFilter(key, value);
     setPg((p) => ({ ...p, page: 1 }));
   };
 
@@ -131,7 +126,7 @@ function ResponsesTab({ schoolId, range, setRange, isTeacher, canExport, teacher
           value={surveyCode}
           style={{ minWidth: 170 }}
           options={(surveys.data ?? []).filter((s) => s.is_current !== false).map((s) => ({ value: s.code, label: CADENCE_LABELS[s.cadence] ?? s.title }))}
-          onChange={(v) => setFilter('survey', v)}
+          onChange={(v) => changeFilter('survey', v)}
         />
         <Select
           allowClear
@@ -139,8 +134,8 @@ function ResponsesTab({ schoolId, range, setRange, isTeacher, canExport, teacher
           aria-label="Статус"
           value={status}
           style={{ minWidth: 170 }}
-          options={[{ value: 'draft', label: 'черновик' }, { value: 'approved', label: 'отправлена' }, { value: 'deactivated', label: 'деактивирована' }]}
-          onChange={(v) => setFilter('status', v)}
+          options={[{ value: 'draft', label: 'черновик' }, { value: 'approved', label: 'отправлена' }, { value: 'withdrawn', label: 'отозвана' }, { value: 'deactivated', label: 'деактивирована' }]}
+          onChange={(v) => changeFilter('status', v)}
         />
         {!isTeacher && (
           <Select
@@ -152,7 +147,7 @@ function ResponsesTab({ schoolId, range, setRange, isTeacher, canExport, teacher
             value={teacherId}
             style={{ minWidth: 240 }}
             options={teacherOptions}
-            onChange={(v) => setFilter('teacher', v)}
+            onChange={(v) => changeFilter('teacher', v)}
           />
         )}
       </div>
@@ -191,7 +186,7 @@ function ResponsesTab({ schoolId, range, setRange, isTeacher, canExport, teacher
       <div className="muted" style={{ fontSize: 13, marginTop: 12, lineHeight: 1.5 }}>
         {isTeacher
           ? 'Тексты ответов и тон комментариев видите только вы.'
-          : `Тексты ответов руководителю не показываются.${canExport ? (API_MODE === 'mock' ? ' Экспорт отправленных анкет доступен в CSV и JSON.' : ' Отчёт Excel включает завершённые журналы и отправленные анкеты всей школы за выбранные даты. Вместо имён указаны коды педагогов.') : ''}`}
+          : `Тексты ответов руководителю не показываются.${canExport ? ' Выгрузка учитывает период, педагога, тип и статус анкеты. Без выбора статуса выгружаются только отправленные анкеты.' : ''}`}
       </div>
     </>
   );
@@ -208,9 +203,8 @@ function TimeResult({ comparison }) {
   return <Tag color={color} style={{ margin: 0 }}>{label}</Tag>;
 }
 
-function LogsTab({ schoolId, range, setRange, archived, isTeacher, teacherName, teacherOptions }) {
+function LogsTab({ schoolId, range, setRange, archived, isTeacher, teacherName, teacherOptions, teacherId, setTeacherId }) {
   const navigate = useNavigate();
-  const [teacherId, setTeacherId] = useState();
   const [pg, setPg] = useState({ page: 1, pageSize: 20 });
   const query = useDailyRange(schoolId, {
     dateFrom: fmtDate(range[0]), dateTo: fmtDate(range[1]), teacherId, sort: 'date_desc', page: pg.page, pageSize: pg.pageSize,
@@ -309,6 +303,18 @@ export default function History() {
   const [activeTab, setActiveTab] = useState('surveys');
   const [surveyRange, setSurveyRange] = useState(defaultRange);
   const [logRange, setLogRange] = useState(defaultRange);
+  const [logTeacher, setLogTeacher] = useState();
+  const [params, setParams] = useSearchParams();
+  const surveyFilters = {
+    surveyCode: params.get('survey') || undefined,
+    status: params.get('status') || undefined,
+    teacherId: params.get('teacher') || undefined,
+  };
+  const setFilter = (key, value) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value); else next.delete(key);
+    setParams(next, { replace: true });
+  };
   const { school, role } = useSession();
   const isTeacher = role === 'teacher';
   const canExport = ['head', 'group_head', 'system_admin'].includes(role);
@@ -335,11 +341,12 @@ export default function History() {
               schoolId={school.id}
               schoolName={school.name}
               range={activeTab === 'surveys' ? surveyRange : logRange}
+              filters={activeTab === 'surveys' ? surveyFilters : { teacherId: logTeacher }}
             />
           ) : null}
           items={[
-            { key: 'surveys', label: 'Анкеты', children: <ResponsesTab {...props} range={surveyRange} setRange={setSurveyRange} /> },
-            { key: 'logs', label: 'Журналы нагрузки', children: <LogsTab {...props} range={logRange} setRange={setLogRange} /> },
+            { key: 'surveys', label: 'Анкеты', children: <ResponsesTab {...props} filters={surveyFilters} setFilter={setFilter} range={surveyRange} setRange={setSurveyRange} /> },
+            { key: 'logs', label: 'Журналы нагрузки', children: <LogsTab {...props} teacherId={logTeacher} setTeacherId={setLogTeacher} range={logRange} setRange={setLogRange} /> },
           ]}
         />
       </Card>

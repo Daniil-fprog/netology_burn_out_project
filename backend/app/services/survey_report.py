@@ -1,4 +1,4 @@
-"""School Excel report. Link work and approved surveys only by profile and date."""
+"""School Excel report. Link work and selected surveys only by profile and date."""
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -31,13 +31,15 @@ GREEN = "145C53"
 PALETTE = ("D9EFEB", "ABDAD2", "6DB6A9", "2B8276", GREEN)
 
 
-def work_days(db, school_id, start, end):
+def work_days(db, school_id, start, end, teacher_ids=None):
     log = DailyWorkLogModel
     query = (
         db.query(log)
         .join(TeacherModel, TeacherModel.id == log.teacher_id)
         .filter(TeacherModel.school_id == school_id, log.status == DailyLogStatus.COMPLETED)
     )
+    if teacher_ids is not None:
+        query = query.filter(log.teacher_id.in_(teacher_ids))
     if start:
         query = query.filter(log.work_date >= start)
     if end:
@@ -228,7 +230,7 @@ def work_type_sheet(book, types, day_types, start, end):
         school_reference += reference
         school_missing += missing
         write_hours(row, key, work, reference, missing)
-    write_hours(7 + len(types), "Итого по школе", totals, school_reference, school_missing, total=True)
+    write_hours(7 + len(types), "Итого по выборке", totals, school_reference, school_missing, total=True)
 
 
 def week(day):
@@ -246,6 +248,7 @@ class ReportForm:
     answers: dict
     scores: dict
     scores_by_code: dict
+    status: str = "Отправлена"
 
     def cells(self, titles):
         average = float(mean(self.scores.values())) if self.scores else None
@@ -378,11 +381,11 @@ def summary(book, school, period, days, groups, labels, directions, day_types):
     band(
         ws,
         7,
-        "Учитываются завершённые журналы и отправленные анкеты. Один день работы одного педагога считается один раз.",
+        "Учитываются завершённые журналы и выбранные анкеты. Один день работы одного педагога считается один раз.",
         11,
     )
     if not days and not respondents:
-        band(ws, 9, "За выбранный период нет завершённых журналов и отправленных анкет.", 11)
+        band(ws, 9, "За выбранный период нет завершённых журналов и выбранных анкет.", 11)
         return
     band(ws, 9, "Рабочее время и средние ежедневные оценки по неделям", width, True)
     write(
@@ -460,8 +463,16 @@ def summary(book, school, period, days, groups, labels, directions, day_types):
             row = teacher_matrix(ws, row, name, groups[cadence], labels[cadence], directions[cadence])
 
 
-def build_report(db, school_id, start, end, responses):
-    days, types, day_types = work_days(db, school_id, start, end)
+STATUS_LABELS = {"approved": "Отправлена", "draft": "Черновик", "deactivated": "Деактивирована", "withdrawn": "Отозвана"}
+
+
+def build_report(db, school_id, start, end, responses, *, teacher_id=None, survey_code=None, status=None):
+    filtered_forms = survey_code is not None or status is not None
+    teacher_ids = {teacher_id} if teacher_id is not None else None
+    if filtered_forms:
+        teacher_ids = {response.teacher_id for response in responses}
+    days, types, day_types = work_days(db, school_id, start, end, teacher_ids)
+    status_label = STATUS_LABELS[status or "approved"]
     groups = {c: [] for c in CADENCES}
     labels = {c: {} for c in CADENCES}
     directions = {c: {} for c in CADENCES}
@@ -511,7 +522,7 @@ def build_report(db, school_id, start, end, responses):
         groups[response.cadence].append(
             ReportForm(
                 response.assessment_date, key, consent, template.version,
-                response.period_start, response.period_end, answers, scores, scores_by_code,
+                response.period_start, response.period_end, answers, scores, scores_by_code, status_label,
             )
         )
         registry.append(
@@ -526,6 +537,7 @@ def build_report(db, school_id, start, end, responses):
                 response.id,
                 consent,
                 response.consented_at.isoformat() if response.consented_at else None,
+                status_label,
             ]
         )
 
@@ -533,11 +545,18 @@ def build_report(db, school_id, start, end, responses):
     book.remove(book.active)
     period = " ".join(filter(None, [start and f"с {start:%d.%m.%Y}", end and f"по {end:%d.%m.%Y}"]))
     school = db.get(SchoolModel, school_id).name
-    summary(book, school, period or "Все даты", days, groups, labels, directions, day_types)
+    scope = [period or "Все даты", f"Статус «{status_label}»"]
+    if teacher_id:
+        scope.append(f"Педагог {pseudo(teacher_id)}")
+    if survey_code:
+        scope.append(responses[0].template.title if responses else survey_code)
+    summary(book, school, "   •   ".join(scope), days, groups, labels, directions, day_types)
     by_teacher = defaultdict(dict)
     for (day, key), hours in days.items():
         by_teacher[key][day] = hours
     for cadence, name in CADENCES.items():
+        if survey_code is not None and not groups[cadence]:
+            continue
         date_label = "Дата" if cadence == "daily" else "Дата анкеты"
         columns = [date_label, "Код педагога", "Школа", "Согласие", "Версия опроса"]
         widths = [16, 30, 36, 18, 18]
@@ -545,8 +564,8 @@ def build_report(db, school_id, start, end, responses):
         if cadence == "daily":
             columns.insert(1, "Тип дня")
             widths.insert(1, 21)
-            columns += [*HOURS, "Анкета"]
-            widths += [13] * 4 + [17]
+            columns += [*HOURS, "Статус анкеты"]
+            widths += [13] * 4 + [22]
             note = "Тип дня берётся из журнала. Без отметки «Учебный день» или «Выходной» суббота и воскресенье считаются выходными."
             seen = set()
             for form in groups[cadence]:
@@ -562,11 +581,12 @@ def build_report(db, school_id, start, end, responses):
                         form.consent,
                         form.version,
                         *hours_row(hours),
-                        "Отправлена",
+                        form.status,
                         *form.cells(labels[cadence]),
                     ]
                 )
-            for day, key in days.keys() - seen:
+            missing_forms = set() if filtered_forms else days.keys() - seen
+            for day, key in missing_forms:
                 rows.append(
                     [
                         day,
@@ -582,8 +602,8 @@ def build_report(db, school_id, start, end, responses):
                 )
             rows.sort(key=lambda row: (row[0], row[2]))
         else:
-            columns += ["Начало периода", "Конец периода", "Дней по журналам", *HOURS]
-            widths += [18, 18, 15] + [13] * 4
+            columns += ["Начало периода", "Конец периода", "Дней по журналам", *HOURS, "Статус анкеты"]
+            widths += [18, 18, 15] + [13] * 4 + [22]
             note = "Часы педагога за период анкеты в пределах выбранных дат. В расчёт входят только завершённые журналы."
             for form in groups[cadence]:
                 first, last = form.first, form.last
@@ -605,6 +625,7 @@ def build_report(db, school_id, start, end, responses):
                         last,
                         count,
                         *hours_row(hours if count else None),
+                        form.status,
                         *form.cells(labels[cadence]),
                     ]
                 )
@@ -635,8 +656,9 @@ def build_report(db, school_id, start, end, responses):
             "Идентификатор ответа",
             "Согласие",
             "Дата согласия",
+            "Статус анкеты",
         ],
-        [16, 30, 20, 16, 16, 26, 13, 43, 14, 38],
+        [16, 30, 20, 16, 16, 26, 13, 43, 14, 38, 22],
         registry,
     )
     output = BytesIO()

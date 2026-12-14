@@ -38,6 +38,7 @@ class TeacherModel(TimestampMixin, Base):
 
     # Inclusive bounds of the latest posting. Legacy profiles have no start restriction.
     started_on = Column(Date)
+    archive_reason = Column(String(100))
     ended_on = Column(Date)
     previous_periods = Column(JSON, nullable=False, default=list, server_default="[]")
 

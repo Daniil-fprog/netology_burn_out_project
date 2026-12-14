@@ -1,5 +1,6 @@
 """Schemas for the teacher directory and account linkage."""
 
+from typing import Literal
 from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -23,6 +24,18 @@ class TeacherTransfer(BaseModel):
     transfer_date: date
 
 
+class TeacherArchive(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ended_on: date
+    archive_reason: Literal["Увольнение", "Окончание трудового договора", "Временное прекращение работы", "Другое"]
+    revoke_access: bool = False
+
+
+class TeacherRestore(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    started_on: date
+
+
 class TeacherOut(ORMModel):
     id: str
     school_id: str
@@ -33,6 +46,7 @@ class TeacherOut(ORMModel):
     is_active: bool
     started_on: date | None
     ended_on: date | None
-    previous_periods: list[dict[str, str]]
+    archive_reason: str | None
+    previous_periods: list[dict[str, str | None]]
     created_at: datetime
     updated_at: datetime

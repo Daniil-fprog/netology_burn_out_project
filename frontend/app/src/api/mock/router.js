@@ -151,16 +151,18 @@ function expectedSurveys(from, to, teacher) {
     start: teacher.started_on ?? teacher.created_at.slice(0, 10), end: teacher.ended_on ?? to.format('YYYY-MM-DD'),
   }];
   let days = 0;
-  const weeks = new Set();
-  const months = new Set();
+  let weekly = 0;
+  let monthly = 0;
+  const today = surveyDay();
+  if (to.isAfter(today, 'day')) to = today;
   for (let d = from; !d.isAfter(to, 'day'); d = d.add(1, 'day')) {
     const date = d.format('YYYY-MM-DD');
     if (!periods.some((p) => p.start <= date && date <= p.end)) continue;
     if (d.isoWeekday() <= 5) days += 1;
-    weeks.add(d.startOf('isoWeek').format('YYYY-MM-DD'));
-    months.add(d.format('YYYY-MM'));
+    if (surveyOpen('weekly', d)) weekly += 1;
+    if (surveyOpen('monthly', d)) monthly += 1;
   }
-  return { daily: days, weekly: weeks.size, monthly: months.size };
+  return { daily: days, weekly, monthly };
 }
 
 function responseDict(r, includeComments) {
@@ -168,6 +170,7 @@ function responseDict(r, includeComments) {
   const textCodes = new Set(survey.questions.filter((x) => x.type === 'long_text').map((x) => x.id));
   const answers = Object.fromEntries(Object.entries(r.answers).filter(([k]) => includeComments || !textCodes.has(k)));
   const { answers: _, text_analyses: ta, ...rest } = r;
+  if (r.consent_revoked_at) return clone({ ...rest, answers: {}, text_analyses: [] });
   return clone({ ...rest, answers, text_analyses: includeComments ? ta.filter((a) => !a.stale) : [] });
 }
 
@@ -190,9 +193,10 @@ function queueNlp(r, codes) {
   for (const a of r.text_analyses) if (codes.includes(a.question_code)) a.stale = true;
   const fresh = db.analysesFor(r, codes).map((a) => ({ ...a, status: 'pending', result: null, analyzed_at: null, _result: a.result }));
   r.text_analyses.push(...fresh);
-  setTimeout(() => { for (const a of fresh) a.status = 'processing'; }, 1500);
+  setTimeout(() => { for (const a of fresh) if (!a.stale) a.status = 'processing'; }, 1500);
   setTimeout(() => {
     for (const a of fresh) {
+      if (a.stale) continue;
       a.status = 'completed';
       a.result = a._result;
       a.analyzed_at = now();
@@ -250,7 +254,54 @@ function exportBlob(rows, format) {
   return new Blob([`﻿${csv}`], { type });
 }
 
+function rememberPeriod(t) {
+  t.previous_periods = [...(t.previous_periods ?? []), { start: t.started_on, end: t.ended_on, archive_reason: t.archive_reason }];
+  t.archive_reason = null;
+}
+
 const routes = [
+  ...['archive', 'restore'].map((action) => ({
+    method: 'POST', path: `/api/v1/schools/:schoolId/teachers/:teacherId/${action}`,
+    handle: ({ user, params, body }) => {
+      requireAdmin(user);
+      const t = teacherInSchool(params.schoolId, params.teacherId);
+      if (action === 'archive') {
+        const dates = [
+          ...db.dailyLogs.filter((l) => l.teacher_id === t.id).map((l) => l.work_date),
+          ...db.responses.filter((x) => x.teacher_id === t.id).map((x) => x.assessment_date),
+        ];
+        const start = t.started_on ?? [t.created_at.slice(0, 10), ...dates].sort()[0];
+        if (!t.is_active || !body.archive_reason || !body.ended_on || body.ended_on > db.TODAY || body.ended_on < start
+          || dates.some((d) => d > body.ended_on)) throw new ApiError(409, 'Проверьте дату и причину архивации');
+        Object.assign(t, { is_active: false, started_on: start, ended_on: body.ended_on, archive_reason: body.archive_reason });
+        if (body.revoke_access && t.user_id) db.access[t.user_id] = (db.access[t.user_id] ?? []).filter((id) => id !== t.school_id);
+      } else {
+        const day = body.started_on;
+        if (!day || !t.ended_on || day <= t.ended_on || day > db.TODAY || (t.user_id && db.teachers.some((x) =>
+          x.user_id === t.user_id && (x.is_active || x.ended_on >= day)))) throw new ApiError(409, 'Проверьте периоды работы педагога');
+        rememberPeriod(t);
+        Object.assign(t, { is_active: true, started_on: day, ended_on: null });
+      }
+      return teacherOut(t);
+    },
+  })),
+  ...['withdraw', 'revoke-consent'].map((action) => ({
+    method: 'POST', path: `/api/v1/schools/:schoolId/survey-responses/:id/${action}`,
+    handle: ({ user, params }) => {
+      requireSchool(user, params.schoolId, ['teacher']);
+      const r = db.responses.find((x) => x.id === params.id && x.school_id === params.schoolId);
+      if (!r || r.teacher_id !== findOwnTeacher(user, params.schoolId)?.id) throw new ApiError(404, 'Ответ не найден');
+      if (action === 'revoke-consent') {
+        if (!r.consent_given && !r.consent_revoked_at) throw new ApiError(409, 'Согласие не предоставлено');
+        r.consent_given = false;
+        r.consent_revoked_at ??= now();
+      } else if (!['approved', 'withdrawn'].includes(r.status)) throw new ApiError(409, 'Анкета не отправлена');
+      r.status = 'withdrawn';
+      r.withdrawn_at ??= now();
+      for (const a of r.text_analyses) a.stale = true;
+      return responseDict(r, true);
+    },
+  })),
   {
     method: 'POST', path: '/api/v1/users/login', auth: false,
     handle: ({ body }) => {
@@ -373,7 +424,9 @@ const routes = [
         .filter((t) => t.school_id === params.schoolId && (!own || t.id === own))
         .filter((t) => !query.subject || t.subject === query.subject)
         .sort((a, b) => a.external_id.localeCompare(b.external_id))
-        .map(teacherOut);
+        .map((t) => hasAny(user, ['system_admin'])
+          ? { ...teacherOut(t), archive_reason: t.archive_reason, previous_periods: t.previous_periods }
+          : teacherOut(t));
       return page(items, query);
     },
   },
@@ -404,7 +457,7 @@ const routes = [
       source.started_on = start;
       source.ended_on = dates.includes(day) || start === day ? day : dayjs(day).subtract(1, 'day').format('YYYY-MM-DD');
       const next = target ?? { id: db.nextId('T'), school_id: dest, user_id: uid, created_at: now(), _load: 1 };
-      if (target) next.previous_periods = [...(target.previous_periods ?? []), { start: target.started_on, end: target.ended_on }];
+      if (target) rememberPeriod(target);
       Object.assign(next, { external_id, subject, full_name: source.full_name, is_active: true, started_on: day, ended_on: null });
       if (!target) db.teachers.push(next);
       if (!db.access[uid].includes(dest)) db.access[uid].push(dest);
@@ -587,14 +640,19 @@ const routes = [
     handle: ({ user, params, query, responseType }) => {
       requireSchool(user, params.schoolId, ['head', 'group_head']);
       checkRange(query);
+      if (query.teacher_id) teacherInSchool(params.schoolId, query.teacher_id);
+      const status = query.status ?? 'approved';
+      if (!['approved', 'draft', 'deactivated', 'withdrawn'].includes(status)) throw new ApiError(422, 'Неизвестный статус');
       const rows = db.responses
-        .filter((r) => r.school_id === params.schoolId && r.status === 'approved')
+        .filter((r) => !r.consent_revoked_at && r.school_id === params.schoolId && r.status === status)
+        .filter((r) => !query.teacher_id || r.teacher_id === query.teacher_id)
+        .filter((r) => !query.survey_code || r.survey_code === query.survey_code)
         .filter((r) => (!query.date_from || r.assessment_date >= query.date_from) && (!query.date_to || r.assessment_date <= query.date_to))
         .sort((a, b) => a.assessment_date.localeCompare(b.assessment_date))
         .map((r) => ({
           response_id: r.id, teacher_key: `key-${r.teacher_id.toLowerCase()}`, survey_code: r.survey_code, survey_version: r.survey_version,
           assessment_date: r.assessment_date, period_start: r.period_start, period_end: r.period_end,
-          consent_given: r.consent_given, consented_at: r.consented_at, ...responseDict(r, false).answers,
+          consent_given: r.consent_given, consented_at: r.consented_at, ...responseDict(r, false).answers, status: r.status,
         }));
       const blob = exportBlob(rows, query.format ?? 'xlsx');
       return responseType === 'blob' ? blob : rows;
@@ -619,7 +677,7 @@ const routes = [
       if (!surveyOpen(s.cadence, today)) throw new ApiError(403, 'Сегодня эта анкета недоступна');
       const date = today.format('YYYY-MM-DD');
       const [ps, pe] = db.period(s.cadence, date);
-      if (db.responses.some((r) => r.teacher_id === t.id && r.cadence === s.cadence && r.period_start === ps && r.status !== 'deactivated')) {
+      if (db.responses.some((r) => r.teacher_id === t.id && r.cadence === s.cadence && r.period_start === ps && ['draft', 'approved'].includes(r.status))) {
         throw new ApiError(409, 'Активный ответ на этот период уже существует');
       }
       validateAnswers(s, body.answers);
@@ -683,12 +741,14 @@ const routes = [
       if (body.status === 'approved') {
         const r = ownResponse(user, params.schoolId, params.id);
         if (r.status !== 'draft') throw new ApiError(409, 'Подтвердить можно только черновик');
+        if (r.consent_given !== true) throw new ApiError(409, 'Нельзя отправить анкету без согласия на обработку ответов.');
         Object.assign(r, { status: 'approved', approved_at: now() });
         return responseDict(r, true);
       }
       requireSchool(user, params.schoolId, ['system_admin']);
       const r = db.responses.find((x) => x.id === params.id && x.school_id === params.schoolId);
       if (!r) throw new ApiError(404, 'Ответ не найден');
+      if (r.status === 'withdrawn') throw new ApiError(409, 'Анкета уже отозвана');
       r.status = 'deactivated';
       return responseDict(r, findOwnTeacher(user, params.schoolId)?.id === r.teacher_id);
     },
