@@ -25,9 +25,10 @@ function errorMessage(payload, status) {
   return `Ошибка сервера (${status})`;
 }
 
-async function realFetch({ method, path, query, body, token, signal, responseType }) {
+async function realFetch({ method, path, query, body, token, signal, responseType, ifMatch }) {
   const headers = { Accept: 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
+  if (ifMatch != null) headers['If-Match'] = `"${ifMatch}"`;
   let payload = body;
   if (body !== undefined && !(body instanceof FormData)) {
     headers['Content-Type'] = 'application/json';
@@ -44,14 +45,14 @@ async function realFetch({ method, path, query, body, token, signal, responseTyp
   return isJson ? res.json() : res.blob();
 }
 
-export async function request(method, path, { query, body, signal, responseType } = {}) {
+export async function request(method, path, { query, body, signal, responseType, ifMatch } = {}) {
   const token = getToken();
   try {
     if (__API_MODE__ === 'mock') {
       const { mockFetch } = await import('./mock/router');
-      return await mockFetch({ method, path, query, body, token, responseType });
+      return await mockFetch({ method, path, query, body, token, responseType, ifMatch });
     }
-    return await realFetch({ method, path, query, body, token, signal, responseType });
+    return await realFetch({ method, path, query, body, token, signal, responseType, ifMatch });
   } catch (e) {
     if (e instanceof ApiError && e.status === 401 && token) {
       clearToken();

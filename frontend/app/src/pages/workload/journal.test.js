@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { displayDuration, entryData, formatTime, lessonTime, parseWorkPhrases, readDuration, recordToken, splitDuration, sumHours, sumRows } from './journal.js';
+import { displayDuration, durationError, entryData, formatTime, lessonTime, parseWorkPhrases, readDuration, recordToken, splitDuration, sumHours, sumRows } from './journal.js';
 import { clearWorkloadDrafts, dayStore, journalKey, readPreferences, writePreferences } from './storage.js';
 import { startDictation } from './dictation.js';
 import { breakdown } from './breakdown.js';
@@ -88,6 +88,18 @@ test('часы и минуты сохраняют точность четырё�
     const actual = readDuration(splitDuration(hours));
     if (actual !== hours) assert.equal(actual, hours);
   }
+});
+
+test('подсказка времени различает предел суток, неверные минуты и пустую длительность', () => {
+  const time = (hourText, minuteText) => durationError({ hourText, minuteText });
+  assert.equal(time('24', '00'), null);
+  assert.match(time('24', '15'), /24 часов/);
+  assert.match(time('25', '0'), /24 часов/);
+  assert.match(time('1', '65'), /меньше 60/);
+  assert.match(time('', ''), /больше нуля/);
+  assert.match(time('0', 'abc'), /числами/);
+  assert.match(durationError(lessonTime(33, 45)), /24 часов/);
+  assert.equal(durationError(lessonTime(32, 45)), null);
 });
 
 test('проверяет валидность полей времени и складывает часы с точностью API', () => {

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { Link, useSearchParams } from 'react-router-dom';
 import dayjs from 'dayjs';
 import {
-  Alert, App, Button, Card, DatePicker, Input, InputNumber, Segmented, Select, Skeleton,
+  Alert, App, Button, Card, DatePicker, Input, InputNumber, Modal, Segmented, Select, Skeleton,
 } from 'antd';
 import {
   LeftOutlined, RightOutlined, PlusOutlined, DeleteOutlined, MinusOutlined, MessageOutlined, ArrowLeftOutlined,
@@ -20,7 +20,7 @@ import { colors } from '../theme';
 import JournalTools, { QuickFill } from './workload/JournalTools';
 import { suggestedTemplates } from './workload/schedule';
 import { dayStore, journalKey, readPreferences, writePreferences } from './workload/storage';
-import { displayDuration, entryData, lessonTime, sumRows, PLACES, readDuration, recordToken, splitDuration, sumHours } from './workload/journal';
+import { displayDuration, durationError, entryData, lessonTime, sumRows, PLACES, readDuration, recordToken, splitDuration, sumHours } from './workload/journal';
 import './workload/journal.css';
 import DaySummary, { DaySurvey } from './workload/DaySummary';
 
@@ -183,6 +183,7 @@ function HoursStepper({ row, onChange, lessons }) {
 
 function EntryCard({ row, workTypes, options, favorite, openPicker, validate, onChange, onWorkType, onFavorite, onRemove }) {
   const [showComment, setShowComment] = useState(Boolean(row.comment));
+  const timeError = validate && durationError(row);
   const wt = workTypes.find((w) => w.id === row.workTypeId);
   const needComment = wt?.requires_comment;
   const visibleOptions = row.workTypeId && !wt?.is_active
@@ -225,7 +226,7 @@ function EntryCard({ row, workTypes, options, favorite, openPicker, validate, on
         </div>
       </div>
       {validate && !row.workTypeId && <span className="entry-error">Выберите вид работы</span>}
-      {validate && readDuration(row) == null && <span className="entry-error">Укажите время работы больше нуля и до 24 часов</span>}
+      {timeError && <span className="entry-error">{timeError}</span>}
       {(showComment || needComment) && (
         <Input
           aria-label="Комментарий к работе"
@@ -301,6 +302,7 @@ function WorkloadDay({ startedOn, archived, userId, schoolId, teacherId, date, t
   }, [removed]);
   const [tool, setTool] = useState(null);
   const [saveConflict, setConflict] = useState(null);
+  const [retryStatus, setRetryStatus] = useState(null);
   const mounted = useRef(false);
 
   const weekStart = dayjs(date).startOf('isoWeek');
@@ -347,6 +349,7 @@ function WorkloadDay({ startedOn, archived, userId, schoolId, teacherId, date, t
   }, []);
 
   const touch = (update) => {
+    setRetryStatus(null);
     const current = store.snapshot().draft;
     store.update({
       draft: {
@@ -422,7 +425,7 @@ function WorkloadDay({ startedOn, archived, userId, schoolId, teacherId, date, t
 
   const entries = rows.map(entryData);
   const missingWorkType = entries.some((entry) => !entry.work_type_id);
-  const invalidDuration = entries.some((entry) => entry.duration_hours == null);
+  const invalidDuration = rows.map(durationError).find(Boolean);
   const missingComment = rows.some((row) => workTypes.find((type) => type.id === row.workTypeId)?.requires_comment && !row.comment.trim());
   const inactiveType = entries.some((entry) => !workTypes.some((type) => type.is_active && type.id === entry.work_type_id));
   const templateIssue = !rows.length || inactiveType || invalidDuration || totals.all > 24
@@ -441,23 +444,32 @@ function WorkloadDay({ startedOn, archived, userId, schoolId, teacherId, date, t
     if (store.snapshot().saving || day === undefined || conflict || readOnly || touring) return;
     setValidate(true);
     if (missingWorkType) { message.warning('Выберите вид работы в каждой строке'); return; }
-    if (invalidDuration) { message.warning('Проверьте длительность каждой работы. В ручном вводе минут должно быть меньше 60.'); return; }
+    if (invalidDuration) { message.warning({ key: 'journal-time', content: invalidDuration }); return; }
     if (missingComment) { message.warning('Добавьте обязательные комментарии к работам'); return; }
-    if (totals.all > 24) { message.warning('За день не может быть больше 24 часов'); return; }
+    if (totals.all > 24) { message.warning({ key: 'journal-time', content: 'За день можно записать не больше 24 часов.' }); return; }
     if (complete && !rows.length && dayType === 'Учебный день') { message.warning('Добавьте хотя бы одну работу или поменяйте вид дня'); return; }
 
     const base = draft ? draft.base : recordToken(day);
     const revision = draft?.revision;
     const nextStatus = complete ? 'completed' : 'draft';
+    const readLatest = async () => {
+      const latest = await workloadApi.daily(schoolId, { dateFrom: date, dateTo: date, teacherId });
+      return latest.items.find((item) => item.work_date === date) ?? null;
+    };
+    const showConflict = (latestDay) => {
+      if (!mounted.current) return;
+      if (!store.snapshot().draft) store.update({ draft: { base, editor, revision: 1 } });
+      setConflict({ day: latestDay });
+      requestAnimationFrame(() => document.querySelector('.journal-conflict')?.scrollIntoView({ block: 'center' }));
+    };
     setRemoved(null);
+    setRetryStatus(null);
     store.update({ saving: nextStatus });
     try {
-      const latest = await workloadApi.daily(schoolId, { dateFrom: date, dateTo: date, teacherId });
+      const latestDay = await readLatest();
       if (!mounted.current) return;
-      const latestDay = latest.items.find((item) => item.work_date === date) ?? null;
       if (recordToken(latestDay) !== base) {
-        if (!store.snapshot().draft) store.update({ draft: { base, editor, revision: 1 } });
-        setConflict({ day: latestDay });
+        showConflict(latestDay);
         return;
       }
 
@@ -472,9 +484,16 @@ function WorkloadDay({ startedOn, archived, userId, schoolId, teacherId, date, t
         comment: dayComment.trim() || null,
         ...(unchanged ? {} : { entries }),
       };
-      const result = await save.mutateAsync(latestDay
-        ? { recordId: latestDay.actual.id, body }
-        : { body: { ...body, teacher_id: teacherId, work_date: date } });
+      let result;
+      try {
+        result = await save.mutateAsync(latestDay
+          ? { recordId: latestDay.actual.id, version: latestDay.actual.version, body }
+          : { body: { ...body, teacher_id: teacherId, work_date: date } });
+      } catch (error) {
+        if (error.status !== 409) throw error;
+        showConflict(await readLatest());
+        return;
+      }
       const current = store.snapshot().draft;
       store.update({
         confirmed: { previous: base, record: result },
@@ -486,7 +505,9 @@ function WorkloadDay({ startedOn, archived, userId, schoolId, teacherId, date, t
         message.success(complete ? status === 'completed' ? 'Правки сохранены' : 'День завершён' : 'Черновик сохранён');
       }
     } catch (error) {
-      if (mounted.current) message.error(error.message);
+      if (!mounted.current) return;
+      if (!navigator.onLine || (error instanceof TypeError && /fetch|network|load failed/i.test(error.message))) setRetryStatus(nextStatus);
+      else message.error(error.message);
     } finally {
       store.update({ saving: null });
     }
@@ -513,6 +534,7 @@ function WorkloadDay({ startedOn, archived, userId, schoolId, teacherId, date, t
       if (conflict) resolveConflict(false);
       else store.update({ draft: null });
       setRemoved(null);
+      setRetryStatus(null);
       setValidate(false);
       setEditingComplete(false);
     },
@@ -692,6 +714,12 @@ function WorkloadDay({ startedOn, archived, userId, schoolId, teacherId, date, t
               </div>
               <p className="journal-muted">За день можно записать до 24 ч. После завершения запись можно исправить через «Изменить день».</p>
               <div className="sticky-footer journal-footer">
+                {retryStatus && !conflict && (
+                  <div role="alert" className="journal-retry">
+                    <span>Нет связи с сервером. Правки остались в этой вкладке. Проверьте подключение.</span>
+                    <Button onClick={() => submit(retryStatus === 'completed')} disabled={Boolean(saving) || day === undefined}>Повторить</Button>
+                  </div>
+                )}
                 {removed && <div className="journal-undo" role="status">Работа удалена <Button type="link" onClick={undoRemoval}>Вернуть</Button></div>}
                 <div className="sticky-footer-inner">
                   <span className="journal-save-status" role="status">
@@ -719,7 +747,7 @@ function WorkloadDay({ startedOn, archived, userId, schoolId, teacherId, date, t
       {tool && tool.kind !== 'menu' && !readOnly && (
         <JournalTools key={tool.kind} {...tool} onClose={() => setTool(null)} date={date} today={today} schoolId={schoolId} teacherId={teacherId}
           startedOn={startedOn} occupied={occupied} onRepeat={repeatWeek}
-          workTypes={workTypes} existingRows={rows.length} existingHours={totals.all} existingInvalid={invalidDuration || missingWorkType} onApply={applyWorks}
+          workTypes={workTypes} existingRows={rows.length} existingHours={totals.all} existingInvalid={Boolean(invalidDuration || missingWorkType)} onApply={applyWorks}
           templates={preferences.templates} templateIssue={templateIssue} onAdd={addTemplate}
           onSchedule={(id, weekdays) => savePreferences((value) => ({
             ...value, templates: value.templates.map((template) => template.id === id ? { ...template, weekdays } : template),
@@ -733,13 +761,46 @@ function WorkloadDay({ startedOn, archived, userId, schoolId, teacherId, date, t
 export default function MyWorkload() {
   const { user, school, teacherId } = useSession();
   const [params, setParams] = useSearchParams();
-  const today = fmtDate(dayjs());
+  const [today, setToday] = useState(() => fmtDate(dayjs()));
+  const [pendingDate, setPendingDate] = useState(null);
   const parameter = params.get('date');
   const candidate = dayjs(parameter);
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(parameter ?? '') && candidate.isValid() && fmtDate(candidate) === parameter
-    ? parameter : today;
+  const selected = /^\d{4}-\d{2}-\d{2}$/.test(parameter ?? '') && candidate.isValid() && fmtDate(candidate) === parameter;
+  const date = selected ? parameter : today;
+  const key = journalKey('day', user?.id, school?.id, teacherId, date);
+
+  useEffect(() => {
+    let timer;
+    const checkDate = () => {
+      clearTimeout(timer);
+      const now = dayjs();
+      const current = fmtDate(now);
+      if (current !== today) {
+        const state = dayStore(key).snapshot();
+        if (!selected && (state.draft || state.saving)) {
+          const next = new URLSearchParams(params);
+          next.set('date', date);
+          setParams(next, { replace: true });
+          setPendingDate(key);
+        }
+        setToday(current);
+      }
+      timer = setTimeout(checkDate, now.add(1, 'day').startOf('day').diff(now) + 50);
+    };
+    checkDate();
+    window.addEventListener('focus', checkDate);
+    window.addEventListener('pageshow', checkDate);
+    document.addEventListener('visibilitychange', checkDate);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('focus', checkDate);
+      window.removeEventListener('pageshow', checkDate);
+      document.removeEventListener('visibilitychange', checkDate);
+    };
+  }, [today, date, selected, key, params, setParams]);
+
   const pickDate = (value) => {
-    if (date === value) return;
+    if (selected && date === value) return;
     const next = new URLSearchParams(params);
     next.set('date', value);
     setParams(next);
@@ -754,6 +815,19 @@ export default function MyWorkload() {
     );
   }
 
-  return <WorkloadDay startedOn={school.started_on} archived={school.archived} key={journalKey(user.id, school.id, teacherId, date)} userId={user.id} schoolId={school.id} teacherId={teacherId}
-    date={date} today={today} pickDate={pickDate} />;
+  return <>
+    <WorkloadDay startedOn={school.started_on} archived={school.archived} key={key} userId={user.id} schoolId={school.id} teacherId={teacherId}
+      date={date} today={today} pickDate={pickDate} />
+    <Modal open={pendingDate === key} title={`Сегодня уже ${dayjs(today).format('D MMMM')}`}
+      cancelText="Остаться" okText="Открыть сегодня"
+      onCancel={() => setPendingDate(null)}
+      onOk={() => {
+        const next = new URLSearchParams(params);
+        next.delete('date');
+        setPendingDate(null);
+        setParams(next);
+      }}>
+      Правки за {dayjs(date).format('D MMMM')} останутся на этой дате. Их можно открыть в календаре в этой вкладке.
+    </Modal>
+  </>;
 }

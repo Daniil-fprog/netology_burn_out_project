@@ -118,8 +118,9 @@ export const useDailyRange = (schoolId, { dateFrom, dateTo, teacherId, sort = 'd
 export function useSaveDay(schoolId) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ recordId, body }) => (recordId
-      ? workloadApi.patch(schoolId, recordId, body)
+    networkMode: 'always',
+    mutationFn: ({ recordId, body, version }) => (recordId
+      ? workloadApi.patch(schoolId, recordId, body, version)
       : workloadApi.create(schoolId, body)),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['schools', schoolId] }),
   });

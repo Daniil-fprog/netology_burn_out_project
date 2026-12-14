@@ -46,7 +46,7 @@ export const workloadApi = {
     ...opts, query: { teacher_id: teacherId, date_from: dateFrom, date_to: dateTo, sort, page, page_size: pageSize },
   }),
   create: (schoolId, body) => request('POST', `${school(schoolId)}/workload/daily`, { body }),
-  patch: (schoolId, recordId, body) => request('PATCH', `${school(schoolId)}/workload/daily/${recordId}`, { body }),
+  patch: (schoolId, recordId, body, ifMatch) => request('PATCH', `${school(schoolId)}/workload/daily/${recordId}`, { body, ifMatch }),
 };
 
 export const surveysApi = {

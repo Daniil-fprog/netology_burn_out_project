@@ -113,6 +113,15 @@
 .journal .journal-footer .ant-btn { min-height: 44px; height: auto; padding-block: 6px; white-space: normal; }
 .journal .journal-footer .sticky-footer-btns:has(.ant-btn:only-child) { grid-template-columns: 1fr; }
 .journal-save-status { color: var(--muted, #55625f); font-size: 13px; }
+.journal-retry {
+  display: flex; align-items: center; gap: 10px; justify-content: space-between;
+  margin: 0 auto 8px; padding: 6px 10px; max-width: 1160px;
+  font-size: 14px; line-height: 1.4; border-radius: 10px; background: var(--bg); color: var(--text);
+}
+.journal.page:has(.journal-retry) { padding-bottom: 260px; }
+@media (max-width: 480px) {
+  .journal-retry { font-size: 13px; padding: 6px; gap: 6px; }
+}
 .journal-dialog { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 8px; }
 .journal-dialog[hidden] { display: none; }
 .journal-dialog > .journal-dialog, .journal-dialog p, .journal-conflict p { margin: 0; }

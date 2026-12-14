@@ -17,11 +17,23 @@ export function splitDuration(hours) {
   };
 }
 
-export function readDuration({ hourText, minuteText }) {
-  if (!/^\d*$/.test(hourText) || !/^(?:\d+(?:[.,]\d{0,3})?|[.,]\d{1,3})?$/.test(minuteText)) return null;
+export function durationError({ hourText, minuteText, lessonCount, lessonMinutes }) {
+  if (lessonCount != null && (!lessonCount || !lessonMinutes)) return 'Укажите число уроков и длительность урока.';
+  if (lessonCount * lessonMinutes > 1440) return 'За день можно записать не больше 24 часов.';
+  if (!/^\d*$/.test(hourText) || !/^(?:\d+(?:[.,]\d{0,3})?|[.,]\d{1,3})?$/.test(minuteText)) {
+    return 'Введите часы и минуты числами.';
+  }
   const minutes = Number(minuteText.replace(',', '.'));
-  const hours = Math.round((Number(hourText) + minutes / 60) * HOUR_SCALE) / HOUR_SCALE;
-  return minutes >= 60 || hours <= 0 || hours > 24 || (Number(hourText) === 24 && minutes > 0) ? null : hours;
+  if (minutes >= 60) return 'В поле «Минуты» укажите число меньше 60.';
+  if (Number(hourText) * 60 + minutes > 1440) return 'За день можно записать не больше 24 часов.';
+  if (!Number(hourText) && Math.round(minutes / 60 * HOUR_SCALE) === 0) return 'Укажите длительность больше нуля.';
+  return null;
+}
+
+export function readDuration(row) {
+  if (durationError(row)) return null;
+  const minutes = Number(row.minuteText.replace(',', '.'));
+  return Math.round((Number(row.hourText) + minutes / 60) * HOUR_SCALE) / HOUR_SCALE;
 }
 
 export function displayDuration(hours) {
