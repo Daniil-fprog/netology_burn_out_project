@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.core.access import (
-    TEACHER_DIRECTORY_ROLES,
+    TEACHER_DIRECTORY_ROLES, user_role_codes,
     get_teacher_id_filter,
     require_school_access,
 )
@@ -14,7 +14,8 @@ from app.db.database import get_db
 from app.models.audit import AuditEventModel
 from app.models.teacher import TeacherModel
 from app.models.user import UserModel
-from app.schemas.teacher import TeacherCreate
+from app.schemas.teacher import TeacherArchive, TeacherCreate, TeacherRestore, TeacherTransfer
+from app.services.teacher_transfer import change_period, transfer_teacher
 from app.utils.pagination import paginate
 
 
@@ -87,6 +88,21 @@ def create_teacher(
     }
 
 
+@router.post("/schools/{school_id}/teachers/{teacher_id}/transfer")
+def transfer(
+    school_id: str,
+    teacher_id: str,
+    data: TeacherTransfer,
+    db: Session = Depends(get_db),
+    user: UserModel = Depends(get_current_user),
+):
+    """Переводит педагога, оставляя нагрузку и анкеты в исходной школе."""
+
+    require_school_access(db, user.id, school_id, {RoleCode.SYSTEM_ADMIN})
+    require_school_access(db, user.id, data.school_id, {RoleCode.SYSTEM_ADMIN})
+    return transfer_teacher(db, school_id, teacher_id, data, user.id)
+
+
 @router.get("/schools/{school_id}/teachers")
 def list_teachers(
     school_id: str,
@@ -114,16 +130,41 @@ def list_teachers(
     if subject:
         query = query.filter(TeacherModel.subject == subject)
 
-    teachers = [
-        {
+    admin = RoleCode.SYSTEM_ADMIN in user_role_codes(db, user.id)
+
+    def serialize(teacher: TeacherModel) -> dict:
+        return {
             "id": teacher.id,
+            "started_on": teacher.started_on or teacher.created_at.date(),
+            "ended_on": teacher.ended_on,
+            "restore_on": teacher.restore_on,
+            **({"archive_reason": teacher.archive_reason, "previous_periods": teacher.previous_periods} if admin else {}),
             "user_id": teacher.user_id,
             "external_id": teacher.external_id,
             "full_name": teacher.full_name,
             "subject": teacher.subject,
             "is_active": teacher.is_active,
         }
-        for teacher in query.order_by(TeacherModel.external_id).all()
-    ]
 
-    return paginate(teachers, page_no, page_size)
+    return paginate(query.order_by(TeacherModel.external_id), page_no, page_size, serialize)
+
+
+@router.post("/schools/{school_id}/teachers/{teacher_id}/archive")
+def archive(school_id: str, teacher_id: str, data: TeacherArchive,
+            db: Session = Depends(get_db), user: UserModel = Depends(get_current_user)):
+    require_school_access(db, user.id, school_id, {RoleCode.SYSTEM_ADMIN})
+    return change_period(db, school_id, teacher_id, data, user.id)
+
+
+@router.post("/schools/{school_id}/teachers/{teacher_id}/restore")
+def restore(school_id: str, teacher_id: str, data: TeacherRestore,
+            db: Session = Depends(get_db), user: UserModel = Depends(get_current_user)):
+    require_school_access(db, user.id, school_id, {RoleCode.SYSTEM_ADMIN})
+    return change_period(db, school_id, teacher_id, data, user.id)
+
+
+@router.post("/schools/{school_id}/teachers/{teacher_id}/cancel-restore")
+def cancel_restore(school_id: str, teacher_id: str,
+                   db: Session = Depends(get_db), user: UserModel = Depends(get_current_user)):
+    require_school_access(db, user.id, school_id, {RoleCode.SYSTEM_ADMIN})
+    return change_period(db, school_id, teacher_id, None, user.id)

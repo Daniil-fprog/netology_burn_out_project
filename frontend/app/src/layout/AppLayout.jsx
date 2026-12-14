@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Dropdown, Grid, Select } from 'antd';
 import {
-  DownOutlined, ExperimentOutlined, HomeOutlined, LeftOutlined, LogoutOutlined, RightOutlined, MoreOutlined,
+  DownOutlined, ExperimentOutlined, HomeOutlined, LeftOutlined, LogoutOutlined, RightOutlined,
 } from '@ant-design/icons';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { sections } from '../routes';
@@ -90,7 +90,6 @@ function UserMenu({ collapsed }) {
           <span className="side-user-name">{user.name}</span>
           <span className="side-user-role">{roleLabel}</span>
         </span>
-        <MoreOutlined className="side-user-more" aria-hidden />
       </button>
     </Dropdown>
   );
@@ -177,7 +176,7 @@ function TabBar({ items }) {
 }
 
 export default function AppLayout() {
-  const { role } = useSession();
+  const { role, school } = useSession();
   const desktop = Grid.useBreakpoint().lg;
   const [collapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem(COLLAPSE_KEY) === '1'; } catch { return false; }
@@ -186,7 +185,9 @@ export default function AppLayout() {
     try { localStorage.setItem(COLLAPSE_KEY, c ? '0' : '1'); } catch { /* приватный режим */ }
     return !c;
   });
-  const items = sections.filter((s) => s.roles.includes(role));
+  const archived = role === 'teacher' && school?.archived;
+  const items = sections.filter((s) => s.roles.includes(role)
+    && !(archived && ['my-workload', 'my-surveys'].includes(s.key)));
   const siderW = collapsed ? 76 : 264;
   const main = items.filter((s) => s.group !== 'ref');
   const tabs = main.length > 3 ? main : items;
@@ -199,6 +200,7 @@ export default function AppLayout() {
         {API_MODE === 'mock' && <DevBanner />}
         {!desktop && <MobileTop extra={extra} />}
         <main className="shell-content">
+          {archived && <div className="info-banner" style={{ margin: 16 }}>Архив школы. История и аналитика доступны только для чтения. Для ввода данных выберите текущую школу.</div>}
           <Outlet />
         </main>
       </div>

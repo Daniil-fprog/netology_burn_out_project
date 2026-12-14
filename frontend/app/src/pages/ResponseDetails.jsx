@@ -1,3 +1,4 @@
+import WithdrawalActions from '../components/WithdrawalActions';
 import { useMemo } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import dayjs from 'dayjs';
@@ -7,10 +8,10 @@ import {
 import { LeftOutlined, EditOutlined, LockOutlined } from '@ant-design/icons';
 import { useSession } from '../session/SessionContext';
 import {
-  useAllTeachers, useDeactivateResponse, useSurvey, useSurveyResponse,
+  useAllTeachers, useDeactivateResponse, useSurvey, useSurveyList, useSurveyResponse,
 } from '../api/queries';
 import {
-  CADENCE_LABELS, ResponseStatus, ScoreSquare, periodLabel, TONES,
+  CADENCE_LABELS, consentLabel, ResponseStatus, ScoreSquare, periodLabel, TONES,
 } from '../components/SurveyQuestions';
 
 function ToneBlock({ analysis }) {
@@ -54,6 +55,9 @@ export default function ResponseDetails() {
   const r = resp.data;
   const survey = useSurvey(school?.id, r?.survey_code, r?.survey_version);
   const isOwn = Boolean(ownId) && r?.teacher_id === ownId;
+  const schedule = useSurveyList(school?.id, { enabled: isOwn && r?.status === 'draft' });
+  const canEdit = schedule.data?.some((s) => s.code === r?.survey_code
+    && s.available_on >= r.period_start && s.available_on <= r.period_end);
   const teachers = useAllTeachers(school?.id, { enabled: role !== 'teacher' });
   const teacher = teachers.data?.items.find((t) => t.id === r?.teacher_id);
   const deactivate = useDeactivateResponse(school?.id);
@@ -99,11 +103,15 @@ export default function ResponseDetails() {
           {!isOwn && <><dt>Педагог</dt><dd>{teacher?.full_name ?? teacher?.external_id ?? '…'}</dd></>}
           <dt>Период</dt><dd>{CADENCE_LABELS[r.cadence]} · {periodLabel(r)}</dd>
           <dt>{r.approved_at ? 'Отправлена' : 'Сохранена'}</dt><dd>{dayjs(r.approved_at ?? r.updated_at).format('D MMM, HH:mm')}</dd>
-          <dt>Согласие</dt><dd>{r.consented_at ? `дано ${dayjs(r.consented_at).format('D MMM, HH:mm')}` : 'нет'}</dd>
+          {r.withdrawn_at && <><dt>Отозвана</dt><dd>{dayjs(r.withdrawn_at).format('D MMM YYYY, HH:mm')}</dd></>}
+          <dt>Согласие</dt><dd>{consentLabel(r)}</dd>
           <dt>Версия</dt><dd>{r.survey_version}{corrections > 0 && ` · исправлялась ${corrections} раз`}</dd>
         </dl>
       </Card>
 
+      {r.consent_revoked_at ? (
+        <Alert type="info" showIcon message="Согласие отозвано. Ответы скрыты." />
+      ) : <>
       <Card size="small" style={{ marginBottom: 12 }} styles={{ body: { padding: '4px 16px' } }}>
         {scales.map((q) => (
           <div key={q.id} className="answer-row">
@@ -134,16 +142,18 @@ export default function ResponseDetails() {
         </div>
       ))}
 
-      {isOwn && r.status === 'draft' && (
+      </>}
+      <WithdrawalActions response={r} />
+      {isOwn && canEdit && !school?.archived && (!school?.started_on || r.assessment_date >= school.started_on) && r.status === 'draft' && (
         <Alert
           type="info"
           showIcon
           message="Это черновик"
-          description="Его можно исправить и отправить, пока не закончился период анкеты."
+          description="Его можно исправить и отправить до конца сегодняшнего дня."
           action={<Link to="/my/surveys"><Button icon={<EditOutlined />}>Исправить</Button></Link>}
         />
       )}
-      {role === 'system_admin' && r.status !== 'deactivated' && (
+      {role === 'system_admin' && ['draft', 'approved'].includes(r.status) && (
         <Button danger loading={deactivate.isPending} onClick={onDeactivate} style={{ marginTop: 12 }}>Деактивировать анкету</Button>
       )}
     </div>

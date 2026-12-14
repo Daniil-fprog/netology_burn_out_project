@@ -14,7 +14,7 @@ from app.core.enum import (
     SurveyQuestionType,
     SurveyTemplateStatus,
 )
-from app.core.config import APP_TIMEZONE
+from app.core.config import APP_TIMEZONE, SURVEY_WEEKDAY
 from app.models import (
     SurveyQuestionModel,
     SurveyResponseModel,
@@ -142,15 +142,12 @@ def get_template(
 
 
 def get_response(
-    db: Session, school_id: str, response_id: str
+    db: Session, school_id: str, response_id: str, *, lock: bool = False
 ) -> SurveyResponseModel:
     """Находит ответ на опрос в заданной школе или возвращает ошибку 404."""
 
-    response = (
-        db.query(SurveyResponseModel)
-        .filter_by(id=response_id, school_id=school_id)
-        .first()
-    )
+    query = db.query(SurveyResponseModel).filter_by(id=response_id, school_id=school_id)
+    response = (query.with_for_update() if lock else query).first()
     if response is None:
         raise HTTPException(status_code=404, detail="Ответ не найден")
     return response
@@ -160,6 +157,25 @@ def current_local_date() -> date:
     """Возвращает текущую бизнес-дату проекта."""
 
     return datetime.now(ZoneInfo(APP_TIMEZONE)).date()
+
+
+def survey_open(cadence: str, day: date) -> bool:
+    if cadence == SurveyCadence.DAILY:
+        return True
+    if day.weekday() != SURVEY_WEEKDAY:
+        return False
+    return cadence == SurveyCadence.WEEKLY or (
+        cadence == SurveyCadence.MONTHLY and day.day + 7 > monthrange(day.year, day.month)[1]
+    )
+
+
+def require_survey_open(cadence: str, day: date, period_start: date | None = None) -> None:
+    if not survey_open(cadence, day):
+        when = "по пятницам" if cadence == SurveyCadence.WEEKLY else "в последнюю пятницу месяца"
+        raise HTTPException(403, f"Эту анкету можно заполнить и отправить только {when}")
+    if period_start and cadence != SurveyCadence.DAILY:
+        if calculate_survey_period(cadence, day)[0] != period_start:
+            raise HTTPException(409, "Период этого черновика уже закончился")
 
 
 def calculate_survey_period(
@@ -246,11 +262,13 @@ def validate_answers(
     return result
 
 
-def response_dict(response: SurveyResponseModel, include_comments: bool = True) -> dict:
+def response_dict(response: SurveyResponseModel, include_comments: bool = False) -> dict:
     """Формирует безопасное API-представление прохождения опроса и NLP-анализа."""
 
     answers = {}
-    for item in response.answers:
+    if response.consent_revoked_at:
+        include_comments = False
+    for item in (() if response.consent_revoked_at else response.answers):
         if (
             not include_comments
             and item.question.type == SurveyQuestionType.LONG_TEXT
@@ -270,7 +288,7 @@ def response_dict(response: SurveyResponseModel, include_comments: bool = True) 
             "error_code": item.error_code,
             "analyzed_at": item.analyzed_at,
         }
-        for item in response.analyses
+        for item in (response.analyses if include_comments else ())
         if not item.stale
     ]
     return {
@@ -288,6 +306,8 @@ def response_dict(response: SurveyResponseModel, include_comments: bool = True) 
         "source": response.source,
         "consent_given": response.consent_given,
         "consented_at": response.consented_at,
+        "withdrawn_at": response.withdrawn_at,
+        "consent_revoked_at": response.consent_revoked_at,
         "approved_at": response.approved_at,
         "lock_version": response.lock_version,
         "created_at": response.created_at,

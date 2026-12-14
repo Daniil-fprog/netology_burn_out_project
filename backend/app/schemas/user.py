@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -27,3 +27,17 @@ class UserOut(BaseModel):
     updated_at: Optional[datetime]
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class SessionSchool(BaseModel):
+    id: str
+    name: str
+    external_code: str | None
+    teacher_id: str | None
+    archived: bool = False
+    started_on: date | None = None
+
+
+class CurrentUserOut(UserOut):
+    roles: list[str]
+    schools: list[SessionSchool]

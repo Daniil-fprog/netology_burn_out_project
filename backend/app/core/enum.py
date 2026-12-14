@@ -51,6 +51,7 @@ class SurveyCadence(str, Enum):
 class SurveyResponseStatus(str, Enum):
     DRAFT = "draft"
     APPROVED = "approved"
+    WITHDRAWN = "withdrawn"
     DEACTIVATED = "deactivated"
 
 
@@ -88,6 +89,7 @@ class AuditAction(str, Enum):
     UPDATE = "update"
     ARCHIVE = "archive"
     GRANT = "grant"
+    REVOKE = "revoke"
     APPROVE = "approve"
     DEACTIVATE = "deactivate"
     CORRECT = "correct"
@@ -95,6 +97,7 @@ class AuditAction(str, Enum):
 
 
 class AuditEntityType(str, Enum):
+    USER_ROLE = "user_role"
     SCHOOL = "school"
     TEACHER = "teacher"
     USER_SCHOOL_ACCESS = "user_school_access"

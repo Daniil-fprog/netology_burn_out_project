@@ -116,6 +116,8 @@ class SurveyResponseModel(TimestampMixin, Base):
     source = Column(String(30), nullable=False)
     consent_given = Column(Boolean, nullable=False, default=False)
     consented_at = Column(DateTime(timezone=True))
+    withdrawn_at = Column(DateTime(timezone=True))
+    consent_revoked_at = Column(DateTime(timezone=True))
     approved_at = Column(DateTime(timezone=True))
     lock_version = Column(Integer, nullable=False, default=1)
     template = relationship("SurveyTemplateModel")

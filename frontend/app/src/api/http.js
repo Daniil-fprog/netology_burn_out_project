@@ -34,6 +34,7 @@ async function realFetch({ method, path, query, body, token, signal, responseTyp
     payload = JSON.stringify(body);
   }
   const res = await fetch(`${BASE_URL}${path}${buildQuery(query)}`, { method, headers, body: payload, signal });
+  if (res.status === 204 || res.status === 205) return null;
   const isJson = res.headers.get('content-type')?.includes('application/json');
   if (!res.ok) {
     const data = isJson ? await res.json() : null;

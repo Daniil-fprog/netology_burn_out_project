@@ -1,5 +1,8 @@
 import os
+from decimal import Decimal
 from pathlib import Path
+
+from app.core.enum import DayType
 
 
 SECRET_KEY = "test_123"
@@ -42,3 +45,30 @@ CORS_ALLOWED_ORIGINS = [
     ).split(",")
     if origin.strip()
 ]
+
+# Рабочее время. Дни недели нумеруются с понедельника (0).
+WEEKLY_REFERENCE = 36
+WORKDAYS = (0, 1, 2, 3, 4)
+HOURS_PER_DAY = Decimal(WEEKLY_REFERENCE) / len(WORKDAYS)
+EXCLUDED_DAY_TYPES = (DayType.WEEKEND, DayType.VACATION, DayType.SICK_LEAVE)
+
+# Самочувствие. Первый порог включает умеренную нагрузку, второй — высокую.
+SURVEY_WEEKDAY = 4  # Пятница, понедельник — 0.
+MIN_ANSWERS = 3
+LOW_THRESHOLD = 3
+HIGH_THRESHOLD = 4
+
+# Для ресурсных показателей шкала 1–5 разворачивается при расчёте нагрузки.
+REVERSE_SCORE_SUM = 1 + 5
+RESOURCE_CODES = {
+    "recovery_capacity", "control_over_tasks", "weekend_recovery", "work_satisfaction",
+    "colleague_support", "meaning_of_work", "professional_effectiveness",
+    "work_life_balance", "autonomy", "support_resources",
+}
+
+LOAD_CODES = {
+    "fatigue_score", "stress_score", "emotional_exhaustion_today", "workload_perception",
+    "fatigue_frequency", "emotional_drain_frequency", "work_thoughts_after_hours",
+    "sleep_disruption", "unplanned_tasks", "persistent_exhaustion", "morning_dread",
+    "emotional_distance", "irritability",
+}

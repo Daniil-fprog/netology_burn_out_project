@@ -2,15 +2,15 @@ import { useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import dayjs from 'dayjs';
 import {
-  App, Card, Col, DatePicker, Empty, Row, Select,
+  Alert, App, Button, Card, Col, DatePicker, Empty, Row, Select,
 } from 'antd';
 import { LockOutlined } from '@ant-design/icons';
 import { useSession } from '../session/SessionContext';
 import {
-  useAllTeachers, useCompletion, useDailyRange, useSurvey, useWorkloadAndWellbeing, useWorkTypes,
+  useAllTeachers, useCompletion, useSurvey, useWorkloadAndWellbeing, useWorkTypes,
 } from '../api/queries';
 import { Kpi, fmtH } from '../components/common';
-import { KpiSkeleton, TableSkeleton } from '../components/Skeletons';
+import { KpiSkeleton, PageSkeleton, TableSkeleton } from '../components/Skeletons';
 import { ScoreSquare } from '../components/SurveyQuestions';
 import { colors } from '../theme';
 
@@ -19,26 +19,22 @@ const MAX_DAYS = 92;
 const SCHOOL = colors.fact;
 const HOME = '#F0BE8C';
 const sum = (arr, f) => arr.reduce((s, x) => s + (f(x) ?? 0), 0);
-const DAILY_ROWS = [['fatigue_score', 'Усталость'], ['stress_score', 'Стресс'], ['emotional_exhaustion_today', 'Истощение']];
-
-function expectedSurveys(from, to) {
-  let days = 0;
-  const weeks = new Set();
-  const months = new Set();
-  for (let d = from; !d.isAfter(to, 'day'); d = d.add(1, 'day')) {
-    if (d.isoWeekday() <= 5) days += 1;
-    weeks.add(d.startOf('isoWeek').format('YYYY-MM-DD'));
-    months.add(d.format('YYYY-MM'));
-  }
-  return { daily: days, weekly: weeks.size, monthly: months.size };
-}
+const DAY_LABEL_WIDTH = 212;
+const DAILY_ROWS = [
+  ['fatigue_score', 'Усталость'],
+  ['stress_score', 'Стресс'],
+  ['emotional_exhaustion_today', 'Истощение'],
+  ['workload_perception', 'Ощущаемая нагрузка'],
+  ['recovery_capacity', 'Способность восстановиться'],
+  ['control_over_tasks', 'Контроль над задачами'],
+];
 
 function DayChart({ days }) {
   const max = Math.max(8, ...days.map((d) => d.total ?? 0));
-  const cols = { gridTemplateColumns: `96px repeat(${days.length}, minmax(26px, 1fr))` };
+  const cols = { gridTemplateColumns: `${DAY_LABEL_WIDTH}px repeat(${days.length}, minmax(26px, 1fr))` };
   return (
     <div className="day-chart-scroll">
-      <div style={{ minWidth: 96 + days.length * 30 }}>
+      <div style={{ minWidth: DAY_LABEL_WIDTH + days.length * 30 }}>
         <div className="day-grid day-grid--bars" style={cols}>
           <div className="day-axis"><span>{Math.round(max)} ч</span><span>{Math.round(max / 2)} ч</span><span>0</span></div>
           {days.map((d) => (
@@ -119,45 +115,46 @@ export default function TeacherAnalytics() {
   const [range, setRange] = useState(() => [dayjs().startOf('isoWeek').subtract(3, 'week'), dayjs()]);
 
   const teachersQ = useAllTeachers(school?.id, { enabled: !isTeacher });
-  const teacherId = isTeacher ? ownId : paramId;
+  const teachers = teachersQ.isPlaceholderData ? [] : teachersQ.data?.items ?? [];
+  const teacher = teachers.find((t) => t.id === paramId);
+  const teacherId = isTeacher ? ownId : teacher?.id;
   const params = { dateFrom: fmtDate(range[0]), dateTo: fmtDate(range[1]) };
-  const daily = useDailyRange(school?.id, { ...params, teacherId, pageSize: 200 }, { enabled: Boolean(teacherId) });
   const ww = useWorkloadAndWellbeing(school?.id, teacherId, params);
   const completion = useCompletion(school?.id, { ...params, teacherId }, { enabled: Boolean(teacherId) });
   const workTypesQ = useWorkTypes({ includeArchived: true });
 
-  const teacher = (teachersQ.data?.items ?? []).find((t) => t.id === teacherId);
+  const failed = [ww, completion, workTypesQ].filter((q) => q.isError || q.isPaused);
 
   const view = useMemo(() => {
-    if (!daily.data || !ww.data || !workTypesQ.data || !completion.data) return null;
-    const logs = Object.fromEntries(daily.data.items.map((r) => [r.work_date, r]));
+    if (!ww.data || !workTypesQ.data || !completion.data) return null;
+    const logs = Object.fromEntries(ww.data.map(({ date, workload }) => [date, workload]));
+    const withLog = Object.values(logs).filter(Boolean);
     const surveys = ww.data.flatMap((d) => d.surveys);
     const dailyScores = Object.fromEntries(surveys.filter((s) => s.cadence === 'daily').map((s) => [s.assessment_date, s.answers]));
     const days = [];
     for (let d = range[0]; !d.isAfter(range[1], 'day'); d = d.add(1, 'day')) {
       const date = fmtDate(d);
-      const a = logs[date]?.actual;
+      const a = logs[date];
       days.push({
         date,
         weekend: d.isoWeekday() > 5,
-        total: a ? a.total_hours : null,
+        total: a ? a.actual_total_hours : null,
         school: a?.at_school_hours ?? 0,
-        rest: a ? a.total_hours - a.at_school_hours : 0,
+        rest: a ? a.at_home_hours + a.other_hours : 0,
         scores: dailyScores[date],
       });
     }
-    const withLog = daily.data.items;
-    const total = sum(withLog, (r) => r.actual.total_hours);
-    const home = sum(withLog, (r) => r.actual.at_home_hours);
-    const atSchool = sum(withLog, (r) => r.actual.at_school_hours);
-    const schoolDays = withLog.filter((r) => r.day_type === 'Учебный день' && r.actual.total_hours > 0);
+    const total = sum(withLog, (r) => r.actual_total_hours);
+    const home = sum(withLog, (r) => r.at_home_hours);
+    const atSchool = sum(withLog, (r) => r.at_school_hours);
+    const schoolDays = withLog.filter((r) => r.day_type === 'Учебный день' && r.actual_total_hours > 0);
     const weekendDays = days.filter((d) => d.weekend);
     const workedWeekends = weekendDays.filter((d) => (d.total ?? 0) > 0).length;
 
     const wt = Object.fromEntries(workTypesQ.data.map((w) => [w.id, w]));
     const byType = {};
     for (const r of withLog) {
-      for (const e of r.actual.entries) {
+      for (const e of r.entries) {
         const t = (byType[e.work_type_id] ??= { name: wt[e.work_type_id]?.name ?? 'Вид работы', total: 0, home: 0 });
         t.total += e.duration_hours;
         if (e.location === 'home') t.home += e.duration_hours;
@@ -165,7 +162,7 @@ export default function TeacherAnalytics() {
     }
     const types = Object.values(byType).sort((a, b) => b.total - a.total);
 
-    const exp = expectedSurveys(range[0], range[1]);
+    const exp = completion.data.items[0]?.expected ?? { daily: 0, weekly: 0, monthly: 0 };
     const got = completion.data.items[0]?.by_cadence ?? { daily: 0, weekly: 0, monthly: 0 };
     const expTotal = exp.daily + exp.weekly + exp.monthly;
     const gotTotal = Math.min(got.daily, exp.daily) + Math.min(got.weekly, exp.weekly) + Math.min(got.monthly, exp.monthly);
@@ -175,13 +172,13 @@ export default function TeacherAnalytics() {
       total,
       home,
       atSchool,
-      other: Math.max(0, total - home - atSchool),
-      avgSchoolDay: schoolDays.length ? sum(schoolDays, (r) => r.actual.total_hours) / schoolDays.length : null,
-      weekendHours: daily.data.summary.weekend_hours,
+      other: sum(withLog, (r) => r.other_hours),
+      avgSchoolDay: schoolDays.length ? sum(schoolDays, (r) => r.actual_total_hours) / schoolDays.length : null,
+      weekendHours: sum(weekendDays, (d) => d.total),
       workedWeekends,
       weekendDays: weekendDays.length,
-      observed: daily.data.summary.observed_days,
-      completed: daily.data.summary.completed_days,
+      observed: withLog.length,
+      completed: withLog.filter((r) => r.status === 'completed').length,
       weekdays: exp.daily,
       coverage: expTotal ? Math.round((gotTotal / expTotal) * 100) : null,
       exp,
@@ -190,15 +187,35 @@ export default function TeacherAnalytics() {
       typeMax: Math.max(1, ...types.map((t) => t.total)),
       longer: surveys.filter((s) => s.cadence !== 'daily').sort((a, b) => a.period_start.localeCompare(b.period_start)),
     };
-  }, [daily.data, ww.data, workTypesQ.data, completion.data, range]);
+  }, [ww.data, workTypesQ.data, completion.data, range]);
 
-  if (!isTeacher && !paramId) {
-    const first = teachersQ.data?.items?.[0];
-    if (first) return <Navigate to={`/analytics/teachers/${first.id}`} replace />;
-    if (teachersQ.data) return <div className="page"><Empty description="В школе пока нет педагогов" /></div>;
+  if (!school) return <div className="page"><Empty description="Для просмотра аналитики выберите школу" /></div>;
+  if (!isTeacher) {
+    if (teachersQ.isError || teachersQ.isPaused) {
+      return (
+        <div className="page">
+          <Alert type="error" showIcon message="Не удалось загрузить список педагогов"
+            action={<Button onClick={() => teachersQ.refetch()}>Повторить</Button>} />
+        </div>
+      );
+    }
+    if (teachersQ.isPending || teachersQ.isPlaceholderData) return <PageSkeleton />;
+    if (!teachers.length) {
+      return (
+        <div className="page">
+          <div className="page-head"><h1>Аналитика</h1></div>
+          <Card>
+            <Empty description={`В школе «${school.name}» пока нет педагогов. Выберите другую школу для просмотра аналитики.`}>
+              <Link to="/schools">Школы и педагоги</Link>
+            </Empty>
+          </Card>
+        </div>
+      );
+    }
+    if (!paramId) return <Navigate to={`/analytics/teachers/${teachers[0].id}`} replace />;
   }
 
-  const name = isTeacher ? user.name : teacher?.full_name ?? teacher?.external_id ?? '…';
+  const name = isTeacher ? user.name : teacher?.full_name ?? teacher?.external_id ?? 'Аналитика';
   const placeTotal = view ? view.atSchool + view.home + view.other : 0;
   const pct = (v) => (placeTotal ? `${(v / placeTotal) * 100}%` : '0%');
 
@@ -209,7 +226,12 @@ export default function TeacherAnalytics() {
           <div className="muted" style={{ fontSize: 14, marginBottom: 4 }}>
             {isTeacher ? 'Моя аналитика' : <><Link to="/analytics/teachers">Аналитика</Link> / {school?.name}</>}
           </div>
-          <h1>{name}</h1>
+          <h1>
+            {!isTeacher && teacher ? (
+              <Link className="teacher-profile-link" to={`/schools?teacher=${encodeURIComponent(teacher.id)}`}
+                title="Открыть в разделе «Школы и педагоги»">{name}</Link>
+            ) : name}
+          </h1>
           <div className="sub">{teacher?.subject ?? ' '}</div>
         </div>
         <div className="filter-bar">
@@ -218,10 +240,11 @@ export default function TeacherAnalytics() {
               showSearch
               optionFilterProp="label"
               aria-label="Педагог"
+              placeholder="Выберите педагога"
               value={teacherId}
               loading={teachersQ.isPending}
               style={{ minWidth: 220 }}
-              options={(teachersQ.data?.items ?? []).map((t) => ({ value: t.id, label: t.full_name ?? t.external_id }))}
+              options={teachers.map((t) => ({ value: t.id, label: t.full_name ?? t.external_id }))}
               onChange={(v) => navigate(`/analytics/teachers/${v}`)}
             />
           )}
@@ -241,15 +264,24 @@ export default function TeacherAnalytics() {
         </div>
       </div>
 
-      {!teacherId && isTeacher ? (
-        <Empty description="Учётная запись не связана с профилем педагога" />
+      {!teacherId ? (
+        <Card><Empty description={isTeacher
+          ? 'Учётная запись не связана с профилем педагога'
+          : 'Выбранного педагога нет в этой школе. Выберите другого педагога из списка.'} /></Card>
+      ) : failed.length ? (
+        <Alert type="error" showIcon message="Не удалось загрузить аналитику"
+          action={<Button onClick={() => failed.forEach((q) => q.refetch())}>Повторить</Button>} />
+      ) : ww.isPlaceholderData || completion.isPlaceholderData ? (
+        <PageSkeleton />
+      ) : ww.data?.length === 0 ? (
+        <Card><Empty description="За выбранный период нет записей о нагрузке и подтверждённых анкет. Выберите другой период." /></Card>
       ) : !view ? (
         <>
           <KpiSkeleton count={5} />
           <Card><TableSkeleton rows={8} /></Card>
         </>
       ) : (
-        <div style={{ opacity: daily.isPlaceholderData || ww.isPlaceholderData ? 0.6 : 1, transition: 'opacity .2s' }}>
+        <div>
           <div className="kpi-grid">
             <Kpi label="Фактические часы" value={fmtH(view.total)} unit="ч" tone="fact" hint={view.avgSchoolDay == null ? 'учебных дней нет' : `в среднем ${fmtH(view.avgSchoolDay)} ч за учебный день`} />
             <Kpi label="Дома" value={fmtH(view.home)} unit={view.total ? `ч · ${Math.round((view.home / view.total) * 100)}%` : 'ч'} hint={`в школе ${fmtH(view.atSchool)} ч, другое ${fmtH(view.other)} ч`} />
@@ -276,7 +308,7 @@ export default function TeacherAnalytics() {
           >
             <DayChart days={view.days} />
             <div className="muted" style={{ fontSize: 13, marginTop: 12 }}>
-              Оценки 1–5 из ежедневной анкеты, только отправленные. Самооценка, не диагноз; пропуски не превращаются в нули.
+              Чем темнее ячейка, тем выше оценка по шкале от 1 до 5. Для восстановления и контроля высокая оценка благоприятна. Точка означает, что ответа нет.
             </div>
           </Card>
 

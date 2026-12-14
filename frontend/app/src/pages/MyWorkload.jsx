@@ -179,7 +179,7 @@ function WeekSummary({ days, items, summary, selected }) {
 
 function TodaySurvey({ schoolId, today }) {
   const q = useSurveyResponses(schoolId, { dateFrom: today, dateTo: today, surveyCode: 'daily_checkin', pageSize: 5 });
-  const r = q.data?.items.find((x) => x.status !== 'deactivated');
+  const r = q.data?.items.find((x) => ['draft', 'approved'].includes(x.status));
   const state = r?.status === 'approved' ? 'done' : r ? 'draft' : 'none';
   return (
     <Card size="small" className={`today-survey today-survey--${state}`}>
@@ -221,7 +221,8 @@ export default function MyWorkload() {
   const day = weekReady ? week.data.items.find((r) => r.work_date === date) ?? null : undefined;
   const status = day?.actual?.status ?? null;
   const isFuture = date > today;
-  const readOnly = isFuture || !editing;
+  const beforeTransfer = school?.started_on && date < school.started_on;
+  const readOnly = beforeTransfer || isFuture || !editing;
 
   useEffect(() => {
     if (day === undefined) return;
@@ -343,11 +344,12 @@ export default function MyWorkload() {
 
       {!loading && (
         <div className="work-right">
+          {beforeTransfer && <Alert type="info" message="Дата до начала текущего периода работы. Доступен только просмотр." />}
           {isFuture && <Alert type="info" showIcon message="Этот день ещё не наступил — заполнить его можно будет в сам день или позже." style={{ marginBottom: 12 }} />}
 
           <div className="entries-head">
             <h2>Что делали</h2>
-            {!isFuture && readOnly && <Button icon={<EditOutlined />} onClick={() => setEditing(true)}>Изменить</Button>}
+            {!beforeTransfer && !isFuture && readOnly && <Button icon={<EditOutlined />} onClick={() => setEditing(true)}>Изменить</Button>}
           </div>
 
           {!rows.length && (

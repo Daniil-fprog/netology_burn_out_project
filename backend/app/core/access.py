@@ -67,15 +67,18 @@ def require_roles(
     return assigned_roles
 
 
-def assign_role(db: Session, user_id: int, role_code: RoleCode | str) -> None:
+def assign_role(db: Session, user_id: int, role_code: RoleCode | str) -> UserRoleModel:
     """Add a role to the current transaction, without committing it."""
     code = role_code.value if isinstance(role_code, RoleCode) else role_code
     role = db.query(RoleModel).filter_by(code=code).first()
     if role is None:
         raise HTTPException(status_code=422, detail="Неизвестная роль")
     exists = db.query(UserRoleModel).filter_by(user_id=user_id, role_id=role.id).first()
-    if exists is None:
-        db.add(UserRoleModel(user_id=user_id, role_id=role.id))
+    if exists is not None:
+        raise HTTPException(status_code=409, detail="Роль уже назначена")
+    assignment = UserRoleModel(user_id=user_id, role_id=role.id)
+    db.add(assignment)
+    return assignment
 
 
 def find_user_teacher_in_school(db: Session, user_id: int, school_id: str) -> TeacherModel | None:
@@ -88,12 +91,19 @@ def require_own_teacher(db: Session, user_id: int, school_id: str) -> TeacherMod
     roles = user_role_codes(db, user_id)
     if RoleCode.TEACHER not in roles and RoleCode.SYSTEM_ADMIN not in roles:
         raise HTTPException(status_code=403, detail="Действие доступно только преподавателю")
-    teacher = find_user_teacher_in_school(db, user_id, school_id)
+    teacher = db.query(TeacherModel).filter_by(
+        user_id=user_id, school_id=school_id
+    ).with_for_update().first()
     if teacher is None:
         raise HTTPException(status_code=403, detail="Учётная запись не связана с педагогом")
     if not teacher.is_active:
         raise HTTPException(status_code=403, detail="Профиль преподавателя деактивирован")
     return teacher
+
+
+def require_current_period(teacher: TeacherModel, day) -> None:
+    if teacher.started_on and day < teacher.started_on:
+        raise HTTPException(status_code=403, detail="Дата предшествует текущему периоду работы в школе")
 
 
 def get_teacher_id_filter(db: Session, user_id: int, school_id: str) -> str | None:

@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal
 
@@ -10,6 +11,27 @@ def total(entries: list[ActualWorkEntryModel]) -> Decimal:
     """Суммирует длительность всех фактических работ в часах."""
 
     return sum((Decimal(entry.duration_hours) for entry in entries), Decimal("0"))
+
+
+@dataclass(frozen=True)
+class WorkloadHours:
+    total: Decimal
+    at_school: Decimal
+    at_home: Decimal
+    other: Decimal
+
+
+def calculate_workload(entries: list[ActualWorkEntryModel]) -> WorkloadHours:
+    """Считает часы по месту работы для дневника и аналитики."""
+    hours = {location: Decimal("0") for location in WorkLocation}
+    for entry in entries:
+        hours[entry.location] += Decimal(entry.duration_hours)
+    return WorkloadHours(
+        total=total(entries),
+        at_school=hours[WorkLocation.SCHOOL],
+        at_home=hours[WorkLocation.HOME],
+        other=hours[WorkLocation.OTHER],
+    )
 
 
 def _hours_by_work_type(entries: list) -> dict[str, Decimal]:
@@ -25,24 +47,8 @@ def _hours_by_work_type(entries: list) -> dict[str, Decimal]:
 def daily_dict(teacher: TeacherModel, actual_log: DailyWorkLogModel) -> dict:
     """Формирует API-представление дневного журнала фактической нагрузки."""
     actual_entries = list(actual_log.entries)
-    actual_total = total(actual_entries)
+    hours = calculate_workload(actual_entries)
     actual_hours = _hours_by_work_type(actual_entries)
-    at_school = sum(
-        (
-            Decimal(entry.duration_hours)
-            for entry in actual_entries
-            if entry.location == WorkLocation.SCHOOL
-        ),
-        Decimal("0"),
-    )
-    at_home = sum(
-        (
-            Decimal(entry.duration_hours)
-            for entry in actual_entries
-            if entry.location == WorkLocation.HOME
-        ),
-        Decimal("0"),
-    )
 
     def num(value):
         """Преобразует числовое значение в float, сохраняя отсутствие значения."""
@@ -57,7 +63,7 @@ def daily_dict(teacher: TeacherModel, actual_log: DailyWorkLogModel) -> dict:
         "actual": {
             "id": actual_log.id,
             "status": actual_log.status,
-            "total_hours": num(actual_total),
+            "total_hours": num(hours.total),
             "total_complete": actual_log.status == DailyLogStatus.COMPLETED,
             "entries": [
                 {
@@ -75,12 +81,12 @@ def daily_dict(teacher: TeacherModel, actual_log: DailyWorkLogModel) -> dict:
                 )
                 for code in WorkTypeCode
             },
-            "at_school_hours": num(at_school),
-            "at_home_hours": num(at_home),
+            "at_school_hours": num(hours.at_school),
+            "at_home_hours": num(hours.at_home),
             "comment": actual_log.comment,
         },
         "metrics": {
-            "at_home_share": num(at_home / actual_total) if actual_total else None,
+            "at_home_share": num(hours.at_home / hours.total) if hours.total else None,
             "week_start": (
                 actual_log.work_date - timedelta(days=actual_log.work_date.weekday())
             ).isoformat(),

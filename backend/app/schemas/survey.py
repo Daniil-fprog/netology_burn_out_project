@@ -108,6 +108,8 @@ class SurveyResponseOut(ORMModel):
     source: SurveySource
     consent_given: bool
     consented_at: datetime | None
+    withdrawn_at: datetime | None
+    consent_revoked_at: datetime | None
     approved_at: datetime | None
     lock_version: int
     answers: list[SurveyAnswerOut] = Field(default_factory=list)

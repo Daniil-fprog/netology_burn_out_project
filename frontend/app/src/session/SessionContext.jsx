@@ -1,7 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import dayjs from 'dayjs';
-import { authApi, schoolsApi, usersApi, workloadApi } from '../api/endpoints';
+import { authApi } from '../api/endpoints';
 import { clearToken, getToken, setToken } from '../api/tokenStore';
 import { setUnauthorizedHandler } from '../api/http';
 
@@ -16,38 +15,16 @@ export const ROLE_LABELS = {
 const SCHOOL_KEY = 'school_id';
 const readSchool = () => { try { return localStorage.getItem(SCHOOL_KEY); } catch { return null; } };
 
-const ok = (p) => p.then(() => true, (e) => { if (e?.status === 403 || e?.status === 404) return false; throw e; });
-
-// /users/me не отдаёт роли: определяем роль по тому, какие запросы backend разрешает
-async function detectAccess(me, signal) {
-  const schools = await schoolsApi.list({ signal });
-  if (await ok(usersApi.get(me.id, { signal }))) {
-    return { role: 'system_admin', schools: schools.map((s) => ({ ...s, teacher_id: null })) };
-  }
-  if (!schools.length) return { role: null, schools: [] };
-
-  const ownTeacher = async (s) => {
-    try {
-      const res = await schoolsApi.teachers(s.id, { pageSize: 1 }, { signal });
-      const t = res.items[0];
-      return res.total === 1 && t?.user_id === me.id ? t : null;
-    } catch (e) {
-      if (e?.status === 403) return null;
-      throw e;
-    }
-  };
-
-  const first = await ownTeacher(schools[0]);
-  if (first) {
-    const rest = await Promise.all(schools.slice(1).map(ownTeacher));
-    return {
-      role: 'teacher',
-      schools: schools.map((s, i) => ({ ...s, teacher_id: (i ? rest[i - 1] : first)?.id ?? null })),
-    };
-  }
-  const today = dayjs().format('YYYY-MM-DD');
-  const seesFact = await ok(workloadApi.daily(schools[0].id, { dateFrom: today, pageSize: 1 }, { signal }));
-  return { role: seesFact ? 'head' : 'director', schools: schools.map((s) => ({ ...s, teacher_id: null })) };
+// The UI shows one workspace. Prefer management roles for multi-role accounts.
+function sessionAccess({ roles, schools }) {
+  if (roles.includes('system_admin')) return { role: 'system_admin', schools };
+  const manager = ['group_head', 'head', 'director'].find((role) => roles.includes(role));
+  if (manager && schools.length) return { role: manager, schools };
+  const linked = schools.filter((school) => school.teacher_id)
+    .map((s) => s.archived ? { ...s, name: `${s.name} · Архив` } : s)
+    .sort((a, b) => Number(a.archived) - Number(b.archived));
+  if (roles.includes('teacher') && linked.length) return { role: 'teacher', schools: linked };
+  return { role: null, schools: [] };
 }
 
 const SessionContext = createContext(null);
@@ -68,10 +45,12 @@ export function SessionProvider({ children }) {
   const sessionQuery = useQuery({
     queryKey: ['session', token],
     enabled: Boolean(token),
-    staleTime: Infinity,
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
+    refetchInterval: (q) => q.state.data?.schools.some((s) => s.archived) ? 60_000 : false,
     queryFn: async ({ signal }) => {
       const me = await authApi.me({ signal });
-      return { me, ...(await detectAccess(me, signal)) };
+      return { me, ...sessionAccess(me) };
     },
   });
 

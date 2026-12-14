@@ -30,6 +30,7 @@ export const useSchools = () => useQuery({
 
 export const useTeachers = (schoolId, params, { enabled = true } = {}) => useQuery({
   queryKey: ['schools', schoolId, 'teachers', params],
+  refetchInterval: (q) => q.state.data?.items.some((t) => t.restore_on) ? 60_000 : false,
   queryFn: ({ signal }) => schoolsApi.teachers(schoolId, params, { signal }),
   enabled: Boolean(schoolId) && enabled,
   placeholderData: keepPreviousData,
@@ -47,15 +48,56 @@ export function useSchoolAdmin() {
         qc.invalidateQueries({ queryKey: ['session'] });
       },
     }),
+    changePeriod: useMutation({
+      mutationFn: ({ schoolId, teacherId, action, body }) => schoolsApi.changePeriod(schoolId, teacherId, action, body),
+      onSuccess: () => qc.invalidateQueries(),
+    }),
+    transfer: useMutation({
+      mutationFn: ({ schoolId, teacherId, body }) => schoolsApi.transfer(schoolId, teacherId, body),
+      onSuccess: () => qc.invalidateQueries(),
+    }),
     createTeacher: useMutation({
       mutationFn: ({ schoolId, body }) => schoolsApi.createTeacher(schoolId, body),
       onSuccess: (_, { schoolId }) => qc.invalidateQueries({ queryKey: ['schools', schoolId, 'teachers'] }),
     }),
-    addMember: useMutation({
-      mutationFn: ({ schoolId, body }) => schoolsApi.addMember(schoolId, body),
-      onSuccess: (_, { schoolId }) => qc.invalidateQueries({ queryKey: ['schools', schoolId] }),
-    }),
   };
+}
+
+export function useUserAccess(userId) {
+  const qc = useQueryClient();
+  const roleKey = ['users', userId, 'roles'];
+  const schoolKey = ['users', userId, 'schools'];
+  const roles = useQuery({
+    queryKey: roleKey,
+    queryFn: ({ signal }) => usersApi.roles(userId, { signal }),
+    staleTime: 0,
+  });
+  const memberships = useQuery({
+    queryKey: schoolKey,
+    queryFn: ({ signal }) => usersApi.schoolIds(userId, { signal }),
+    staleTime: 0,
+  });
+  const refresh = (key) => Promise.all([
+    qc.invalidateQueries({ queryKey: key }),
+    qc.invalidateQueries({ queryKey: ['session'] }),
+  ]);
+  const grant = useMutation({
+    mutationFn: (role) => usersApi.grantRole(userId, role),
+    onSettled: () => refresh(roleKey),
+  });
+  const revoke = useMutation({
+    mutationFn: (role) => usersApi.revokeRole(userId, role),
+    onSettled: () => refresh(roleKey),
+  });
+  const addMember = useMutation({
+    mutationFn: (schoolId) => schoolsApi.addMember(schoolId, { user_id: userId }),
+    onSettled: () => refresh(schoolKey),
+  });
+  const removeMember = useMutation({
+    mutationFn: (schoolId) => schoolsApi.removeMember(schoolId, userId),
+    onSettled: () => refresh(schoolKey),
+  });
+  return { roles, memberships, grant, revoke, addMember, removeMember };
 }
 
 export const useUsers = ({ enabled = true } = {}) => useQuery({
@@ -83,11 +125,16 @@ export function useSaveDay(schoolId) {
   });
 }
 
-export const useSurveyList = (schoolId) => useQuery({
-  queryKey: ['schools', schoolId, 'surveys'],
-  queryFn: ({ signal }) => surveysApi.list(schoolId, { signal }),
-  enabled: Boolean(schoolId),
-  staleTime: 60 * 60_000,
+export const useSurveyList = (schoolId, { catalog = false, enabled = true } = {}) => useQuery({
+  queryKey: ['schools', schoolId, 'surveys', catalog ? 'catalog' : 'today'],
+  queryFn: ({ signal }) => surveysApi.list(schoolId, { signal, query: { catalog } }),
+  enabled: Boolean(schoolId) && enabled,
+  staleTime: catalog ? 60 * 60_000 : 0,
+  refetchOnWindowFocus: !catalog,
+  refetchInterval: catalog ? false : (query) => {
+    const until = Date.parse(query.state.data?.[0]?.available_until);
+    return until > Date.now() ? until - Date.now() + 100 : 60_000;
+  },
 });
 
 export const useSurvey = (schoolId, code, version) => useQuery({
@@ -130,6 +177,17 @@ export function useSaveSurveyResponse(schoolId) {
     onSettled: () => {
       qc.invalidateQueries({ queryKey: ['schools', schoolId, 'survey-responses'] });
       qc.invalidateQueries({ queryKey: ['schools', schoolId, 'analytics'] });
+    },
+  });
+}
+
+export function useWithdrawResponse(schoolId) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, action }) => surveysApi.withdraw(schoolId, id, action),
+    onSuccess: (item) => {
+      qc.setQueryData(['schools', schoolId, 'survey-responses', 'one', item.id], item);
+      return qc.invalidateQueries({ queryKey: ['schools', schoolId] });
     },
   });
 }

@@ -10,6 +10,10 @@ export const authApi = {
 };
 
 export const usersApi = {
+  roles: (id, opts) => request('GET', `${V1}/users/${id}/roles`, opts),
+  grantRole: (id, role) => request('POST', `${V1}/users/${id}/roles`, { body: { role } }),
+  schoolIds: (id, opts) => request('GET', `${V1}/users/${id}/schools`, opts),
+  revokeRole: (id, role) => request('DELETE', `${V1}/users/${id}/roles/${role}`),
   list: (opts) => request('GET', `${V1}/users/`, opts),
   get: (id, opts) => request('GET', `${V1}/users/${id}`, opts),
 };
@@ -20,7 +24,10 @@ export const schoolsApi = {
   teachers: (schoolId, { subject, page = 1, pageSize = 50 } = {}, opts) => request('GET', `${school(schoolId)}/teachers`, {
     ...opts, query: { subject, page, page_size: pageSize },
   }),
+  changePeriod: (schoolId, teacherId, action, body) => request('POST', `${school(schoolId)}/teachers/${teacherId}/${action}`, { body }),
+  transfer: (schoolId, teacherId, body) => request('POST', `${school(schoolId)}/teachers/${teacherId}/transfer`, { body }),
   createTeacher: (schoolId, body) => request('POST', `${school(schoolId)}/teachers`, { body }),
+  removeMember: (schoolId, id) => request('DELETE', `${school(schoolId)}/members/${id}`),
   addMember: (schoolId, body) => request('POST', `${school(schoolId)}/members`, { body }),
 };
 
@@ -49,9 +56,10 @@ export const surveysApi = {
   response: (schoolId, id, opts) => request('GET', `${school(schoolId)}/survey-responses/${id}`, opts),
   create: (schoolId, body) => request('POST', `${school(schoolId)}/survey-responses`, { body }),
   correct: (schoolId, id, body) => request('POST', `${school(schoolId)}/survey-responses/${id}/corrections`, { body }),
+  withdraw: (schoolId, id, action) => request('POST', `${school(schoolId)}/survey-responses/${id}/${action}`),
   setStatus: (schoolId, id, status) => request('POST', `${school(schoolId)}/survey-responses/${id}/approve`, { body: { status } }),
-  export: (schoolId, { format, dateFrom, dateTo }) => request('GET', `${school(schoolId)}/surveys/exports`, {
-    query: { format, date_from: dateFrom, date_to: dateTo }, responseType: 'blob',
+  export: (schoolId, { format, dateFrom, dateTo, teacherId, surveyCode, status }) => request('GET', `${school(schoolId)}/surveys/exports`, {
+    query: { format, layout: format === 'xlsx' ? undefined : 'report', date_from: dateFrom, date_to: dateTo, teacher_id: teacherId, survey_code: surveyCode, status }, responseType: 'blob',
   }),
 };
 

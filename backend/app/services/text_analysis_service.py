@@ -94,6 +94,8 @@ def process_text_analysis_task(
             return
 
         analysis = db.get(SurveyNLPAnalysisModel, analysis_id)
+        if analysis.stale:
+            return
         text = analysis.answer.value_jsonb
         if not isinstance(text, str) or not text.strip():
             analysis.status = SurveyNLPAnalysisStatus.FAILED
@@ -102,9 +104,12 @@ def process_text_analysis_task(
             return
 
         translated = translate_to_english(text)
+        db.refresh(analysis)
+        if analysis.stale:
+            return
         result = predict_sentiment(translated)
 
-        db.refresh(analysis)
+        db.refresh(analysis, with_for_update=True)
         if analysis.stale:
             return
         analysis.result_jsonb = result

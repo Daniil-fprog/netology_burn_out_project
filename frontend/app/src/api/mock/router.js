@@ -75,6 +75,7 @@ function teacherInSchool(schoolId, teacherId) {
 }
 
 const teacherOut = (t) => ({
+  started_on: t.started_on ?? t.created_at.slice(0, 10), ended_on: t.ended_on ?? null, restore_on: t.restore_on ?? null,
   id: t.id, user_id: t.user_id, external_id: t.external_id, full_name: t.full_name, subject: t.subject, is_active: t.is_active,
 });
 const wtById = (id) => db.workTypes.find((w) => w.id === id);
@@ -145,12 +146,32 @@ const definition = (s) => {
   return clone(rest);
 };
 
+function expectedSurveys(from, to, teacher) {
+  const periods = [...(teacher.previous_periods ?? []), {
+    start: teacher.started_on ?? teacher.created_at.slice(0, 10), end: teacher.ended_on ?? to.format('YYYY-MM-DD'),
+  }];
+  let days = 0;
+  let weekly = 0;
+  let monthly = 0;
+  const today = surveyDay();
+  if (to.isAfter(today, 'day')) to = today;
+  for (let d = from; !d.isAfter(to, 'day'); d = d.add(1, 'day')) {
+    const date = d.format('YYYY-MM-DD');
+    if (!periods.some((p) => p.start <= date && date <= p.end)) continue;
+    if (d.isoWeekday() <= 5) days += 1;
+    if (surveyOpen('weekly', d)) weekly += 1;
+    if (surveyOpen('monthly', d)) monthly += 1;
+  }
+  return { daily: days, weekly, monthly };
+}
+
 function responseDict(r, includeComments) {
   const survey = surveyByCode(r.survey_code, r.survey_version);
   const textCodes = new Set(survey.questions.filter((x) => x.type === 'long_text').map((x) => x.id));
   const answers = Object.fromEntries(Object.entries(r.answers).filter(([k]) => includeComments || !textCodes.has(k)));
   const { answers: _, text_analyses: ta, ...rest } = r;
-  return clone({ ...rest, answers, text_analyses: ta.filter((a) => !a.stale) });
+  if (r.consent_revoked_at) return clone({ ...rest, answers: {}, text_analyses: [] });
+  return clone({ ...rest, answers, text_analyses: includeComments ? ta.filter((a) => !a.stale) : [] });
 }
 
 function validateAnswers(survey, answers) {
@@ -172,9 +193,10 @@ function queueNlp(r, codes) {
   for (const a of r.text_analyses) if (codes.includes(a.question_code)) a.stale = true;
   const fresh = db.analysesFor(r, codes).map((a) => ({ ...a, status: 'pending', result: null, analyzed_at: null, _result: a.result }));
   r.text_analyses.push(...fresh);
-  setTimeout(() => { for (const a of fresh) a.status = 'processing'; }, 1500);
+  setTimeout(() => { for (const a of fresh) if (!a.stale) a.status = 'processing'; }, 1500);
   setTimeout(() => {
     for (const a of fresh) {
+      if (a.stale) continue;
       a.status = 'completed';
       a.result = a._result;
       a.analyzed_at = now();
@@ -183,11 +205,27 @@ function queueNlp(r, codes) {
   }, 5000);
 }
 
+function surveyDay() {
+  const local = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' }).format(new Date());
+  return dayjs(local);
+}
+
+function surveyOpen(cadence, day) {
+  return cadence === 'daily' || (day.day() === 5 && (cadence === 'weekly'
+    || (cadence === 'monthly' && day.add(7, 'day').month() !== day.month())));
+}
+
 function ownResponse(user, schoolId, id) {
   requireSchool(user, schoolId, ['teacher']);
   const own = requireOwnTeacher(user, schoolId);
   const r = db.responses.find((x) => x.id === id && x.school_id === schoolId);
   if (!r || r.teacher_id !== own.id) throw new ApiError(404, 'Ответ не найден');
+  const today = surveyDay();
+  if (!surveyOpen(r.cadence, today)) throw new ApiError(403, 'Сегодня эта анкета недоступна');
+  if (r.cadence !== 'daily' && db.period(r.cadence, today.format('YYYY-MM-DD'))[0] !== r.period_start) {
+    throw new ApiError(409, 'Период этого черновика уже закончился');
+  }
+  if (r.assessment_date < own.started_on) throw new ApiError(403, 'Архивная анкета доступна только для чтения');
   return r;
 }
 
@@ -195,16 +233,115 @@ function checkRange(query) {
   if (query.date_from && query.date_to && query.date_from > query.date_to) throw new ApiError(422, 'date_from позже date_to');
 }
 
-function exportBlob(rows, format) {
-  if (format === 'json') return new Blob([JSON.stringify(rows)], { type: 'application/json' });
-  const cols = [...new Set(rows.flatMap((r) => Object.keys(r)))].sort();
-  const esc = (v) => (v == null ? '' : `"${String(v).replace(/"/g, '""')}"`);
-  const csv = [cols.join(','), ...rows.map((r) => cols.map((c) => esc(r[c])).join(','))].join('\n');
-  const type = format === 'csv' ? 'text/csv' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-  return new Blob([`﻿${csv}`], { type });
+const referenceSettings = {
+  hours_per_day: 36 / 5,
+  excluded_day_types: ['Выходной', 'Отпуск', 'Больничный'],
+};
+
+function compareTime(hours, reference) {
+  const delta = Number((hours - reference).toFixed(4));
+  const label = delta > 0 ? 'Выше ориентира' : delta < 0 ? 'Ниже ориентира'
+    : reference ? 'На уровне ориентира' : 'Нет рабочих дней';
+  return { hours, reference, delta, ratio: reference ? delta / reference : null, label };
+}
+
+function answerTable(responses) {
+  const first = ['Время отправки', 'Код педагога', 'Дата анкеты', 'Тип анкеты', 'Версия', 'Согласие дано'];
+  const last = ['Время согласия', 'Статус'];
+  const types = { daily: 'Ежедневная', weekly: 'Еженедельная', monthly: 'Ежемесячная' };
+  const statuses = { approved: 'Отправлена', draft: 'Черновик', deactivated: 'Деактивирована', withdrawn: 'Отозвана' };
+  const questions = { daily: [], weekly: [], monthly: [] };
+  const time = (v) => v ? dayjs(v).format('DD.MM.YYYY HH:mm:ss') : null;
+  const records = responses.map((r) => {
+    const row = {
+      'Время отправки': time(r.approved_at), 'Код педагога': 'key-' + r.teacher_id.toLowerCase(),
+      'Дата анкеты': dayjs(r.assessment_date).format('DD.MM.YYYY'), 'Тип анкеты': types[r.cadence],
+      'Версия': r.survey_version, 'Согласие дано': r.consent_given ? 'Да' : 'Нет',
+      'Время согласия': time(r.consented_at), 'Статус': statuses[r.status],
+    };
+    for (const q of surveyByCode(r.survey_code, r.survey_version).questions) {
+      if (q.type === 'long_text') continue;
+      const title = q.title.trim();
+      const name = first.includes(title) || last.includes(title) ? 'Вопрос · ' + title : title;
+      questions[r.cadence].push(name);
+      const v = r.answers[q.id];
+      row[name] = q.options?.find((o) => o.value === v)?.label ?? v;
+    }
+    return row;
+  });
+  const columns = [...first, ...new Set(Object.values(questions).flat()), ...last];
+  const rows = records.map((r) => Object.fromEntries(columns.map((c) => [c, r[c] ?? null])));
+  return { columns, rows };
+}
+
+function exportBlob(rows, format, columns) {
+  if (format === 'json') return new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json' });
+  const esc = (v) => {
+    if (v == null) return '';
+    const prefix = /^\s*[=+@-]/.test(String(v)) ? "'" : '';
+    return '"' + prefix + String(v).replace(/"/g, '""') + '"';
+  };
+  const csv = [columns, ...rows.map((r) => columns.map((c) => r[c]))]
+    .map((line) => line.map(esc).join(';')).join('\r\n');
+  return new Blob(['\uFEFF', csv], { type: 'text/csv' });
+}
+
+function rememberPeriod(t) {
+  t.previous_periods = [...(t.previous_periods ?? []), { start: t.started_on, end: t.ended_on, archive_reason: t.archive_reason }];
+  t.archive_reason = null;
+}
+
+function activateTeacher(t, day) {
+  rememberPeriod(t);
+  Object.assign(t, { is_active: true, started_on: day, ended_on: null, restore_on: null });
 }
 
 const routes = [
+  ...['archive', 'restore', 'cancel-restore'].map((action) => ({
+    method: 'POST', path: `/api/v1/schools/:schoolId/teachers/:teacherId/${action}`,
+    handle: ({ user, params, body }) => {
+      requireAdmin(user);
+      const t = teacherInSchool(params.schoolId, params.teacherId);
+      if (action === 'cancel-restore') {
+        if (!t.restore_on) throw new ApiError(409, 'Восстановление не запланировано');
+        t.restore_on = null;
+      } else if (action === 'archive') {
+        const dates = [
+          ...db.dailyLogs.filter((l) => l.teacher_id === t.id).map((l) => l.work_date),
+          ...db.responses.filter((x) => x.teacher_id === t.id).map((x) => x.assessment_date),
+        ];
+        const start = t.started_on ?? [t.created_at.slice(0, 10), ...dates].sort()[0];
+        if (!t.is_active || !body.archive_reason || !body.ended_on || body.ended_on > db.TODAY || body.ended_on < start
+          || dates.some((d) => d > body.ended_on)) throw new ApiError(409, 'Проверьте дату и причину архивации');
+        Object.assign(t, { is_active: false, started_on: start, ended_on: body.ended_on, archive_reason: body.archive_reason });
+        if (body.revoke_access && t.user_id) db.access[t.user_id] = (db.access[t.user_id] ?? []).filter((id) => id !== t.school_id);
+      } else {
+        const day = body.started_on;
+        if (!day || !t.ended_on || day <= t.ended_on || (t.user_id && db.teachers.some((x) =>
+          x.user_id === t.user_id && (x.is_active || x.restore_on || x.ended_on >= day)))) throw new ApiError(409, 'Проверьте периоды работы педагога');
+        if (day > dayjs().format('YYYY-MM-DD')) t.restore_on = day;
+        else activateTeacher(t, day);
+      }
+      return teacherOut(t);
+    },
+  })),
+  ...['withdraw', 'revoke-consent'].map((action) => ({
+    method: 'POST', path: `/api/v1/schools/:schoolId/survey-responses/:id/${action}`,
+    handle: ({ user, params }) => {
+      requireSchool(user, params.schoolId, ['teacher']);
+      const r = db.responses.find((x) => x.id === params.id && x.school_id === params.schoolId);
+      if (!r || r.teacher_id !== findOwnTeacher(user, params.schoolId)?.id) throw new ApiError(404, 'Ответ не найден');
+      if (action === 'revoke-consent') {
+        if (!r.consent_given && !r.consent_revoked_at) throw new ApiError(409, 'Согласие не предоставлено');
+        r.consent_given = false;
+        r.consent_revoked_at ??= now();
+      } else if (!['approved', 'withdrawn'].includes(r.status)) throw new ApiError(409, 'Анкета не отправлена');
+      r.status = 'withdrawn';
+      r.withdrawn_at ??= now();
+      for (const a of r.text_analyses) a.stale = true;
+      return responseDict(r, true);
+    },
+  })),
   {
     method: 'POST', path: '/api/v1/users/login', auth: false,
     handle: ({ body }) => {
@@ -230,11 +367,66 @@ const routes = [
   },
   {
     method: 'GET', path: '/api/v1/users/me',
-    handle: ({ user }) => { const { _password, ...out } = user; return clone(out); },
+    handle: ({ user }) => {
+      const { _password, ...out } = user;
+      const schools = db.schools
+        .filter((s) => isAdmin(user) || (db.access[user.id] ?? []).includes(s.id))
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map(({ id, name, external_code }) => {
+          const teacher = findOwnTeacher(user, id);
+          return { id, name, external_code, teacher_id: teacher?.is_active || teacher?.ended_on ? teacher.id : null,
+            archived: Boolean(teacher?.ended_on), restore_on: teacher?.restore_on ?? null, started_on: teacher?.started_on ?? null };
+        });
+      return clone({ ...out, schools, roles: rolesOf(user) });
+    },
   },
   {
     method: 'GET', path: '/api/v1/users',
     handle: ({ user }) => { requireAdmin(user); return clone(db.users.map(({ _password, ...u }) => u)); },
+  },
+  {
+    method: 'GET', path: '/api/v1/users/:id/roles',
+    handle: ({ user, params }) => {
+      requireAdmin(user);
+      const target = db.users.find((u) => u.id === Number(params.id));
+      if (!target) throw new ApiError(404, 'Пользователь не найден');
+      return clone(rolesOf(target)).sort();
+    },
+  },
+  {
+    method: 'POST', path: '/api/v1/users/:id/roles',
+    handle: ({ user, params, body }) => {
+      requireAdmin(user);
+      const id = Number(params.id);
+      if (!db.users.some((u) => u.id === id)) throw new ApiError(404, 'Пользователь не найден');
+      if (Object.keys(body).length !== 1 || !['teacher', 'director', 'head', 'group_head', 'system_admin'].includes(body.role)) {
+        throw new ApiError(422, 'Укажите роль');
+      }
+      const roles = db.roles[id] ?? (db.roles[id] = []);
+      if (roles.includes(body.role)) throw new ApiError(409, 'Роль уже назначена');
+      roles.push(body.role);
+      return clone(roles).sort();
+    },
+  },
+  {
+    method: 'GET', path: '/api/v1/users/:id/schools',
+    handle: ({ user, params }) => {
+      requireAdmin(user);
+      const id = Number(params.id);
+      if (!db.users.some((u) => u.id === id)) throw new ApiError(404, 'Пользователь не найден');
+      return clone(db.access[id] ?? []).sort();
+    },
+  },
+  {
+    method: 'DELETE', path: '/api/v1/users/:id/roles/:role',
+    handle: ({ user, params }) => {
+      requireAdmin(user);
+      const id = Number(params.id);
+      if (id === user.id && params.role === 'system_admin') throw new ApiError(409, 'Нельзя снять с себя роль системного администратора');
+      if (!db.roles[id]?.includes(params.role)) throw new ApiError(404, 'Назначение роли не найдено');
+      db.roles[id] = db.roles[id].filter((r) => r !== params.role);
+      return clone(db.roles[id]).sort();
+    },
   },
   {
     method: 'GET', path: '/api/v1/users/:id',
@@ -272,8 +464,44 @@ const routes = [
         .filter((t) => t.school_id === params.schoolId && (!own || t.id === own))
         .filter((t) => !query.subject || t.subject === query.subject)
         .sort((a, b) => a.external_id.localeCompare(b.external_id))
-        .map(teacherOut);
+        .map((t) => hasAny(user, ['system_admin'])
+          ? { ...teacherOut(t), archive_reason: t.archive_reason, previous_periods: t.previous_periods }
+          : teacherOut(t));
       return page(items, query);
+    },
+  },
+  {
+    method: 'POST', path: '/api/v1/schools/:schoolId/teachers/:teacherId/transfer',
+    handle: ({ user, params, body }) => {
+      requireAdmin(user);
+      const { school_id: dest, transfer_date: day, external_id, subject } = body;
+      requireSchool(user, dest);
+      const source = teacherInSchool(params.schoolId, params.teacherId);
+      const uid = source.user_id;
+      if (!source.is_active || !uid || !db.roles[uid]?.includes('teacher')) throw new ApiError(409, 'Нужен активный профиль с ролью преподавателя');
+      if (!external_id?.trim() || !subject?.trim() || !day || day > db.TODAY || dest === params.schoolId) throw new ApiError(422, 'Проверьте школу, код, предмет и дату');
+      if (!db.access[uid]?.includes(params.schoolId)) throw new ApiError(409, 'Сначала восстановите доступ к исходной школе');
+      if (!db.access[uid].includes(dest) && !db.roles[uid].includes('system_admin') && db.roles[uid].some((r) => MANAGER_ROLES.includes(r))) {
+        throw new ApiError(409, 'Сначала отдельно выдайте руководителю доступ к новой школе');
+      }
+      const target = db.teachers.find((t) => t.user_id === uid && t.school_id === dest);
+      if (db.teachers.some((t) => t !== target && t.school_id === dest && t.external_id === external_id)) throw new ApiError(409, 'Этот код уже занят в новой школе');
+      const dates = [
+        ...db.dailyLogs.filter((l) => l.teacher_id === source.id).map((l) => l.work_date),
+        ...db.responses.filter((x) => x.teacher_id === source.id).map((x) => x.assessment_date),
+      ];
+      const start = source.started_on ?? [source.created_at.slice(0, 10), ...dates].sort()[0];
+      if (day < start || day <= source.started_on || (target && (!target.ended_on || day <= target.ended_on))) throw new ApiError(409, 'Проверьте дату перевода');
+      if (dates.some((d) => d > day)) throw new ApiError(409, 'В прежней школе есть записи позже даты перевода');
+      source.is_active = false;
+      source.started_on = start;
+      source.ended_on = dates.includes(day) || start === day ? day : dayjs(day).subtract(1, 'day').format('YYYY-MM-DD');
+      const next = target ?? { id: db.nextId('T'), school_id: dest, user_id: uid, created_at: now(), _load: 1 };
+      if (target) rememberPeriod(target);
+      Object.assign(next, { external_id, subject, full_name: source.full_name, is_active: true, started_on: day, ended_on: null });
+      if (!target) db.teachers.push(next);
+      if (!db.access[uid].includes(dest)) db.access[uid].push(dest);
+      return { id: next.id, school_id: dest, started_on: day };
     },
   },
   {
@@ -295,15 +523,21 @@ const routes = [
     handle: ({ user, params, body }) => {
       requireSchool(user, params.schoolId, ['system_admin']);
       if (!db.users.some((u) => u.id === body.user_id)) throw new ApiError(404, 'Пользователь не найден');
-      if (body.role === 'teacher' && !db.teachers.some((t) => t.user_id === body.user_id && t.school_id === params.schoolId)) {
-        throw new ApiError(422, 'Сначала свяжите учётную запись с педагогом через teachers.user_id');
-      }
+      if (Object.keys(body).length !== 1) throw new ApiError(422, 'Передайте только user_id');
       const list = db.access[body.user_id] ?? (db.access[body.user_id] = []);
-      if (list.includes(params.schoolId)) throw new ApiError(409, 'Пользователь уже добавлен в школу');
+      if (list.includes(params.schoolId)) throw new ApiError(409, 'Доступ к школе уже выдан');
       list.push(params.schoolId);
-      const r = db.roles[body.user_id] ?? (db.roles[body.user_id] = []);
-      if (!r.includes(body.role)) r.push(body.role);
-      return { id: db.nextId('M'), user_id: body.user_id, school_id: params.schoolId, role: body.role };
+      return { id: db.nextId('M'), user_id: body.user_id, school_id: params.schoolId };
+    },
+  },
+  {
+    method: 'DELETE', path: '/api/v1/schools/:schoolId/members/:userId',
+    handle: ({ user, params }) => {
+      requireSchool(user, params.schoolId, ['system_admin']);
+      const list = db.access[params.userId] ?? [];
+      if (!list.includes(params.schoolId)) throw new ApiError(404, 'Доступ к школе не найден');
+      db.access[params.userId] = list.filter((id) => id !== params.schoolId);
+      return null;
     },
   },
   {
@@ -363,11 +597,23 @@ const routes = [
         .filter((l) => ts[l.teacher_id] && l.work_date >= query.date_from && l.work_date <= to)
         .map((l) => dailyDict(ts[l.teacher_id], l, Boolean(own)));
       rows.sort((a, b) => (sort === 'date_desc' ? b.work_date.localeCompare(a.work_date) : a.work_date.localeCompare(b.work_date)));
+      let completedHours = 0;
+      let referenceHours = 0;
+      for (const row of rows) {
+        row.comparison = null;
+        if (row.actual.status !== 'completed') continue;
+        const excluded = dayjs(row.work_date).isoWeekday() > 5 || referenceSettings.excluded_day_types.includes(row.day_type);
+        row.comparison = compareTime(row.actual.total_hours, excluded ? 0 : referenceSettings.hours_per_day);
+        completedHours += row.comparison.hours;
+        referenceHours += row.comparison.reference;
+      }
       const weekendHours = rows.filter((r) => dayjs(r.work_date).isoWeekday() > 5).reduce((s, r) => s + r.actual.total_hours, 0);
       return {
         ...page(rows, query),
         date_from: query.date_from,
         date_to: to,
+        reference_settings: referenceSettings,
+        comparison: rows.some((r) => r.comparison) ? compareTime(completedHours, referenceHours) : null,
         summary: {
           actual_hours: rows.reduce((s, r) => s + r.actual.total_hours, 0),
           weekend_hours: weekendHours,
@@ -382,6 +628,7 @@ const routes = [
     handle: ({ user, params, body }) => {
       requireSchool(user, params.schoolId, ['teacher']);
       const t = requireOwnTeacher(user, params.schoolId);
+      if (body.work_date < t.started_on) throw new ApiError(403, 'Дата предшествует переводу');
       if (body.teacher_id !== t.id) throw new ApiError(403, 'Можно создавать нагрузку только для себя');
       if (!DAY_TYPES.includes(body.day_type)) throw new ApiError(422, 'Неизвестный вид дня');
       if (db.dailyLogs.some((l) => l.teacher_id === t.id && l.work_date === body.work_date)) throw new ApiError(409, 'Запись за эту дату уже существует');
@@ -403,6 +650,7 @@ const routes = [
       const t = requireOwnTeacher(user, params.schoolId);
       const log = db.dailyLogs.find((l) => l.id === params.recordId);
       if (!log || log.teacher_id !== t.id) throw new ApiError(404, 'Запись не найдена');
+      if (log.work_date < t.started_on) throw new ApiError(403, 'Дата предшествует переводу');
       if (body.entries) {
         validateEntries(body.entries);
         log.entries = toEntries(body.entries, user.id);
@@ -416,9 +664,12 @@ const routes = [
   },
   {
     method: 'GET', path: '/api/v1/schools/:schoolId/surveys',
-    handle: ({ user, params }) => {
+    handle: ({ user, params, query }) => {
       requireSchool(user, params.schoolId, SURVEY_ROLES);
-      return db.surveys.map((s) => ({
+      const today = surveyDay();
+      const scheduled = query.catalog !== 'true' && !isAdmin(user) && hasAny(user, ['teacher']);
+      return db.surveys.filter((s) => !scheduled || surveyOpen(s.cadence, today)).map((s) => ({
+        ...(scheduled && { available_on: today.format('YYYY-MM-DD'), available_until: today.add(1, 'day').format('YYYY-MM-DD') + 'T00:00:00+03:00' }),
         code: s.code, version: s.version, title: s.title, cadence: s.cadence,
         estimated_minutes: s.estimated_minutes, status: s.status, is_current: s.is_current,
       }));
@@ -429,16 +680,17 @@ const routes = [
     handle: ({ user, params, query, responseType }) => {
       requireSchool(user, params.schoolId, ['head', 'group_head']);
       checkRange(query);
-      const rows = db.responses
-        .filter((r) => r.school_id === params.schoolId && r.status === 'approved')
+      if (query.teacher_id) teacherInSchool(params.schoolId, query.teacher_id);
+      const status = query.status ?? 'approved';
+      if (!['approved', 'draft', 'deactivated', 'withdrawn'].includes(status)) throw new ApiError(422, 'Неизвестный статус');
+      const responses = db.responses
+        .filter((r) => !r.consent_revoked_at && r.school_id === params.schoolId && r.status === status)
+        .filter((r) => !query.teacher_id || r.teacher_id === query.teacher_id)
+        .filter((r) => !query.survey_code || r.survey_code === query.survey_code)
         .filter((r) => (!query.date_from || r.assessment_date >= query.date_from) && (!query.date_to || r.assessment_date <= query.date_to))
-        .sort((a, b) => a.assessment_date.localeCompare(b.assessment_date))
-        .map((r) => ({
-          response_id: r.id, teacher_key: `key-${r.teacher_id.toLowerCase()}`, survey_code: r.survey_code, survey_version: r.survey_version,
-          assessment_date: r.assessment_date, period_start: r.period_start, period_end: r.period_end,
-          consent_given: r.consent_given, consented_at: r.consented_at, ...responseDict(r, false).answers,
-        }));
-      const blob = exportBlob(rows, query.format ?? 'xlsx');
+        .sort((a, b) => a.assessment_date.localeCompare(b.assessment_date));
+      const { columns, rows } = answerTable(responses);
+      const blob = exportBlob(rows, query.format, columns);
       return responseType === 'blob' ? blob : rows;
     },
   },
@@ -457,9 +709,11 @@ const routes = [
       const t = requireOwnTeacher(user, params.schoolId);
       if (body.consent_given !== true) throw new ApiError(422, 'Нужно согласие на обработку ответов');
       const s = surveyByCode(body.survey_code, body.survey_version);
-      const date = db.TODAY;
+      const today = surveyDay();
+      if (!surveyOpen(s.cadence, today)) throw new ApiError(403, 'Сегодня эта анкета недоступна');
+      const date = today.format('YYYY-MM-DD');
       const [ps, pe] = db.period(s.cadence, date);
-      if (db.responses.some((r) => r.teacher_id === t.id && r.cadence === s.cadence && r.period_start === ps && r.status !== 'deactivated')) {
+      if (db.responses.some((r) => r.teacher_id === t.id && r.cadence === s.cadence && r.period_start === ps && ['draft', 'approved'].includes(r.status))) {
         throw new ApiError(409, 'Активный ответ на этот период уже существует');
       }
       validateAnswers(s, body.answers);
@@ -486,7 +740,7 @@ const routes = [
         .filter((r) => (!query.survey_code || r.survey_code === query.survey_code) && (!query.status || r.status === query.status))
         .filter((r) => (!query.date_from || r.assessment_date >= query.date_from) && (!query.date_to || r.assessment_date <= query.date_to))
         .sort((a, b) => b.assessment_date.localeCompare(a.assessment_date))
-        .map((r) => responseDict(r, own === r.teacher_id));
+        .map((r) => responseDict(r, findOwnTeacher(user, params.schoolId)?.id === r.teacher_id));
       return page(rows, query);
     },
   },
@@ -523,14 +777,16 @@ const routes = [
       if (body.status === 'approved') {
         const r = ownResponse(user, params.schoolId, params.id);
         if (r.status !== 'draft') throw new ApiError(409, 'Подтвердить можно только черновик');
+        if (r.consent_given !== true) throw new ApiError(409, 'Нельзя отправить анкету без согласия на обработку ответов.');
         Object.assign(r, { status: 'approved', approved_at: now() });
         return responseDict(r, true);
       }
       requireSchool(user, params.schoolId, ['system_admin']);
       const r = db.responses.find((x) => x.id === params.id && x.school_id === params.schoolId);
       if (!r) throw new ApiError(404, 'Ответ не найден');
+      if (r.status === 'withdrawn') throw new ApiError(409, 'Анкета уже отозвана');
       r.status = 'deactivated';
-      return responseDict(r, true);
+      return responseDict(r, findOwnTeacher(user, params.schoolId)?.id === r.teacher_id);
     },
   },
   {
@@ -541,14 +797,14 @@ const routes = [
       checkRange(query);
       const teacherId = teacherIdFilter(user, params.schoolId) ?? query.teacher_id;
       const items = db.teachers
-        .filter((t) => t.school_id === params.schoolId && t.is_active && (!teacherId || t.id === teacherId))
+        .filter((t) => t.school_id === params.schoolId && (t.is_active || t.ended_on) && (!teacherId || t.id === teacherId))
         .map((t) => {
-          const from = query.date_from > t.created_at.slice(0, 10) ? query.date_from : t.created_at.slice(0, 10);
+          const from = t.started_on || query.date_from > t.created_at.slice(0, 10) ? query.date_from : t.created_at.slice(0, 10);
           const by = { daily: 0, weekly: 0, monthly: 0 };
           for (const r of db.responses) {
             if (r.teacher_id === t.id && r.status === 'approved' && r.assessment_date >= from && r.assessment_date <= query.date_to) by[r.cadence] += 1;
           }
-          return { teacher_id: t.id, teacher_key: `key-${t.id.toLowerCase()}`, completed: by.daily + by.weekly + by.monthly, by_cadence: by };
+          return { teacher_id: t.id, teacher_key: `key-${t.id.toLowerCase()}`, completed: by.daily + by.weekly + by.monthly, by_cadence: by, expected: expectedSurveys(dayjs(from), dayjs(query.date_to), t) };
         });
       return { date_from: query.date_from, date_to: query.date_to, items };
     },
@@ -559,14 +815,26 @@ const routes = [
       requireSchool(user, params.schoolId, SURVEY_ROLES);
       checkRange(query);
       requireTeacherAccess(user, params.schoolId, params.teacherId);
-      teacherInSchool(params.schoolId, params.teacherId);
+      const teacher = teacherInSchool(params.schoolId, params.teacherId);
       const own = findOwnTeacher(user, params.schoolId)?.id === params.teacherId;
       const inRange = (d) => d >= query.date_from && d <= query.date_to;
       const byDate = {};
       const slot = (d) => (byDate[d] ??= { date: d, workload: null, surveys: [] });
       for (const l of db.dailyLogs) {
         if (l.teacher_id === params.teacherId && inRange(l.work_date)) {
-          slot(l.work_date).workload = { actual_total_hours: l.entries.reduce((s, e) => s + e.duration_hours, 0), status: l.status, source: 'workload_daily_logs' };
+          const { actual } = dailyDict(teacher, l, false);
+          slot(l.work_date).workload = {
+            actual_total_hours: actual.total_hours,
+            status: l.status,
+            source: 'workload_daily_logs',
+            day_type: l.day_type,
+            at_school_hours: actual.at_school_hours,
+            at_home_hours: actual.at_home_hours,
+            other_hours: l.entries.reduce((s, e) => s + (e.location === 'other' ? e.duration_hours : 0), 0),
+            entries: l.entries.map(({ work_type_id, duration_hours, location }) => ({
+              work_type_id, duration_hours, location,
+            })),
+          };
         }
       }
       for (const r of db.responses) {
@@ -591,6 +859,10 @@ function match(pattern, path) {
 
 export async function mockFetch({ method, path, query: rawQuery = {}, body, token, responseType }) {
   await latency();
+  const today = dayjs().format('YYYY-MM-DD');
+  for (const t of db.teachers) {
+    if (t.restore_on && t.restore_on <= today) activateTeacher(t, t.restore_on);
+  }
   const query = Object.fromEntries(Object.entries(rawQuery).filter(([, v]) => v != null && v !== '').map(([k, v]) => [k, String(v)]));
   const cleanPath = path.replace(/\/+$/, '') || '/';
   for (const route of routes) {
