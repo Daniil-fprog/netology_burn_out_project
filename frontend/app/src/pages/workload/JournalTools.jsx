@@ -80,7 +80,8 @@ function Phrase({ workTypes, onPreview }) {
   const [listening, setListening] = useState(false);
   const [error, setError] = useState('');
   const cancelDictation = useRef(null);
-  const SpeechRecognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
+  const microphoneBlocked = document.featurePolicy?.allowsFeature('microphone') === false;
+  const SpeechRecognition = microphoneBlocked ? null : window.SpeechRecognition ?? window.webkitSpeechRecognition;
 
   const stop = () => {
     cancelDictation.current?.();
@@ -118,7 +119,9 @@ function Phrase({ workTypes, onPreview }) {
           placeholder={'5 уроков по 45 минут\nПроверяла работы дома 30 минут'} />
       </label>
       <p className="journal-muted">Пишите по одной работе в строке. Текст разбирается в этой вкладке.</p>
-      {!SpeechRecognition && <p className="journal-muted">Этот браузер не поддерживает диктовку.</p>}
+      {!SpeechRecognition && <p className="journal-muted">{microphoneBlocked
+        ? 'На этом сайте доступ к микрофону отключён. Введите фразу вручную.'
+        : 'Этот браузер не поддерживает диктовку.'}</p>}
       {SpeechRecognition && !consent && !listening && <Button icon={<AudioOutlined />} onClick={() => setConsent(true)}>Диктовать</Button>}
       {consent && (
         <Alert type="warning" showIcon message="Диктовка использует сервис распознавания браузера"

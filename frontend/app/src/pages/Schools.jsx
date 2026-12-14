@@ -54,7 +54,8 @@ function TransferTeacher({ teacher }) {
             <Input maxLength={150} />
           </Form.Item>
           <Form.Item name="transfer_date" label="Дата перевода" rules={[{ required: true, message: 'Выберите дату' }]}>
-            <DatePicker format="DD.MM.YYYY" disabledDate={(d) => d.isAfter(dayjs(), 'day')} allowClear={false} />
+            <DatePicker format="DD.MM.YYYY" disabledDate={(d) => d.isAfter(dayjs(), 'day')
+              || Boolean(teacher.started_on && d.isBefore(teacher.started_on, 'day'))} allowClear={false} />
           </Form.Item>
           <Alert type="info" showIcon message="Перевод вступит в силу сразу. В прежней школе останется история для чтения. В новой школе педагог получит доступ к своему профилю. При возвращении восстановится прежний профиль." />
         </Form>
@@ -75,6 +76,7 @@ function TeacherPeriod({ teacher }) {
   const label = archive ? 'Архивировать' : 'Восстановить';
   const dateField = archive ? 'ended_on' : 'started_on';
   const disabledDate = (d) => d.isAfter(dayjs(), 'day')
+    || Boolean(archive && teacher.started_on && d.isBefore(teacher.started_on, 'day'))
     || (!archive && !d.isAfter(teacher.ended_on, 'day'));
   const submit = async (values) => {
     try {
@@ -88,6 +90,9 @@ function TeacherPeriod({ teacher }) {
       message.error(e.message);
     }
   };
+  if (!archive && disabledDate(dayjs())) {
+    return <span className="muted">Восстановить профиль можно с {dayjs(teacher.ended_on).add(1, 'day').format('DD.MM.YYYY')}.</span>;
+  }
   return (
     <>
       <Button danger={archive} onClick={() => setOpen(true)}>{label}</Button>

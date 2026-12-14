@@ -1,13 +1,13 @@
 import { Card, Tag } from 'antd';
 import { colors } from '../theme';
 
-const nf = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1, minimumFractionDigits: 1 });
-const nf0 = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });
+const nf = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2, minimumFractionDigits: 1 });
+const nf0 = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
 
 export const fmtH = (v, { sign = false } = {}) => {
   if (v == null || Number.isNaN(v)) return '—';
-  const s = nf.format(Math.abs(v) < 0.05 ? 0 : v);
-  return sign && v > 0.05 ? `+${s}` : s;
+  const s = nf.format(Math.abs(v) < 0.005 ? 0 : v);
+  return sign && v >= 0.005 ? `+${s}` : s;
 };
 export const fmtN = (v) => (v == null ? '—' : nf0.format(v));
 export const fmtPct = (v) => (v == null ? '—' : `${v > 0 ? '+' : ''}${Math.round(v * 100)}%`);
