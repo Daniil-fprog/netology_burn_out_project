@@ -12,11 +12,17 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from sqlalchemy.orm import selectinload
 
+from app.core.config import (
+    EXCLUDED_DAY_TYPES, HIGH_THRESHOLD, HOURS_PER_DAY, LOAD_CODES, LOW_THRESHOLD, MIN_ANSWERS,
+    RESOURCE_CODES, REVERSE_SCORE_SUM, WEEKLY_REFERENCE, WORKDAYS,
+)
 from app.core.enum import DailyLogStatus, DayType, SurveyQuestionType
 from app.models.organization import SchoolModel
 from app.models.teacher import TeacherModel
 from app.models.workload import ActualWorkEntryModel, DailyWorkLogModel
-from app.services.workload_analytic_service import pseudo
+from app.services.workload_analytic_service import (
+    pseudo, reference_hours, time_comparison,
+)
 
 CADENCES = {"daily": "Ежедневные", "weekly": "Еженедельные", "monthly": "Ежемесячные"}
 LOCATIONS = ("school", "home", "other")
@@ -58,7 +64,7 @@ def day_label(day, recorded_type):
         return "Рабочий день"
     if recorded_type == DayType.WEEKEND:
         return "Выходной"
-    return "Выходной" if day.weekday() >= 5 else "Рабочий день"
+    return "Выходной" if day.weekday() not in WORKDAYS else "Рабочий день"
 
 
 def hours_row(hours):
@@ -126,8 +132,6 @@ def table(book, name, note, columns, widths, rows, scores=()):
         band(ws, 6, "За выбранный период данных нет.", len(columns))
 
 
-WEEKLY_REFERENCE = 36
-HOURS_PER_DAY = Decimal(WEEKLY_REFERENCE) / 5
 TIME_COLORS = {
     "Нет журнала": ("EBEEF2", "495563"),
     "Выше ориентира": ("FFDCDC", "A51B28"),
@@ -135,28 +139,6 @@ TIME_COLORS = {
     "Ниже ориентира": ("DBEAFE", "1E487C"),
     "Нет рабочих дней": ("EBEEF2", "495563"),
 }
-
-
-def reference_hours(day, kind):
-    if day.weekday() >= 5 or kind in (DayType.WEEKEND, DayType.VACATION, DayType.SICK_LEAVE):
-        return Decimal(0)
-    return HOURS_PER_DAY
-
-
-def time_comparison(actual, reference):
-    if actual is None:
-        return [None, None, None, None, "Нет журнала"]
-    delta = actual - reference
-    ratio = delta / reference if reference else None
-    if not reference and not actual:
-        label = "Нет рабочих дней"
-    elif delta > 0:
-        label = "Выше ориентира"
-    elif delta < 0:
-        label = "Ниже ориентира"
-    else:
-        label = "На уровне ориентира"
-    return [actual, reference, delta, ratio, label]
 
 
 def work_type_sheet(book, types, day_types, start, end):
@@ -168,7 +150,7 @@ def work_type_sheet(book, types, day_types, start, end):
     widths = [33] + [15, 15, 15] * len(names) + [21, 21, 21, 21, 21, 28]
     ws = sheet(
         book, "Виды работ", "Виды работ · часы по педагогам",
-        f"Ориентир для сравнения — {WEEKLY_REFERENCE} ч в неделю, 7,2 ч за будний день с завершённым журналом. Это расчётная величина без учёта индивидуального договора. Итог включает часы в других местах.",
+        f"Ориентир для сравнения — {WEEKLY_REFERENCE} ч в неделю, {str(HOURS_PER_DAY).replace('.', ',')} ч за будний день с завершённым журналом. Это расчётная величина без учёта индивидуального договора. Итог включает часы в других местах.",
         widths,
     )
     if not names:
@@ -198,18 +180,20 @@ def work_type_sheet(book, types, day_types, start, end):
           header=True, start=first)
     ws.row_dimensions[5].height = 36
     ws.row_dimensions[6].height = 32
-    band(ws, 4, "Отклонение = итог − ориентир. Процент рассчитан от ориентира. Выходные, отпуск и больничные по журналу исключены из ориентира. Пропуски — будни без завершённого журнала. По школе они суммируются по педагогам.", len(widths))
+    band(ws, 4, f'Отклонение = итог − ориентир. Процент рассчитан от ориентира. Исключённые типы дней — {", ".join(EXCLUDED_DAY_TYPES)}. Пропуски — будни без завершённого журнала. По школе они суммируются по педагогам.', len(widths))
 
     # Count weekdays without iterating over every calendar date for each teacher.
     dates = [day for day, _ in day_types]
     start = start or min(dates)
     end = end or max(dates)
     weeks, remainder = divmod((end - start).days + 1, 7)
-    weekdays = weeks * 5 + sum((start.weekday() + i) % 7 < 5 for i in range(remainder))
+    weekdays = weeks * len(WORKDAYS) + sum(
+        (start.weekday() + i) % 7 in WORKDAYS for i in range(remainder)
+    )
     recorded = Counter()
     references = Counter()
     for (day, key), kind in day_types.items():
-        if day.weekday() < 5:
+        if day.weekday() in WORKDAYS:
             recorded[key] += 1
             references[key] += reference_hours(day, kind)
 
@@ -268,21 +252,6 @@ class ReportForm:
         return [*(self.answers.get(title) for title in titles), average]
 
 
-MIN_ANSWERS = 3
-LOW_THRESHOLD = 3
-HIGH_THRESHOLD = 4
-
-RESOURCE_CODES = {
-    "recovery_capacity", "control_over_tasks", "weekend_recovery", "work_satisfaction",
-    "colleague_support", "meaning_of_work", "professional_effectiveness",
-    "work_life_balance", "autonomy", "support_resources",
-}
-LOAD_CODES = {
-    "fatigue_score", "stress_score", "emotional_exhaustion_today", "workload_perception",
-    "fatigue_frequency", "emotional_drain_frequency", "work_thoughts_after_hours",
-    "sleep_disruption", "unplanned_tasks", "persistent_exhaustion", "morning_dread",
-    "emotional_distance", "irritability",
-}
 LOAD_COLORS = {
     "Низкая нагрузка": ("D5F5E3", "12613D"),
     "Умеренная нагрузка": ("FFF0BD", "824800"),
@@ -331,7 +300,7 @@ def teacher_matrix(ws, row, name, forms, titles, directions):
             direction = directions.get(title)
             if avg is None or not direction:
                 continue
-            load = 6 - avg if direction == -1 else avg
+            load = REVERSE_SCORE_SUM - avg if direction == -1 else avg
             colors[len(cells) + 1] = assessment(load, len(values))
             if len(values) >= MIN_ANSWERS:
                 loads.append(load)
@@ -476,8 +445,8 @@ def summary(book, school, period, days, groups, labels, directions, day_types):
             if avg is not None:
                 shade(ws.cell(row, col), assessment(avg, n))
         row += 1
-    band(ws, row, "Итог учитывает превышение ориентира и среднюю оценку усталости, стресса и истощения. Ориентир — 7,2 ч за заполненный будний день с теми же исключениями, что на листе «Виды работ».", width)
-    band(ws, row + 1, f"Вопросы показывают исходные средние. Для балла нагрузки нужны хотя бы {MIN_ANSWERS} ответа педагога на вопрос. Восстановление, поддержка и другие ресурсы учитываются как 6 минус оценка.", width)
+    band(ws, row, f"Итог учитывает превышение ориентира и среднюю оценку усталости, стресса и истощения. Ориентир — {str(HOURS_PER_DAY).replace('.', ',')} ч за заполненный будний день с теми же исключениями, что на листе «Виды работ».", width)
+    band(ws, row + 1, f"Вопросы показывают исходные средние. Для балла нагрузки нужны хотя бы {MIN_ANSWERS} ответа педагога на вопрос. Восстановление, поддержка и другие ресурсы учитываются как {REVERSE_SCORE_SUM} минус оценка.", width)
     band(
         ws, row + 2,
         f"Зелёный — низкая нагрузка (ниже {LOW_THRESHOLD}), "

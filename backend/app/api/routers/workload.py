@@ -10,6 +10,7 @@ from fastapi import (
 from sqlalchemy import case, extract, func
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.config import EXCLUDED_DAY_TYPES, HOURS_PER_DAY, WORKDAYS
 from app.core.security import get_current_user
 from app.core.access import (
     FACT_ROLES,
@@ -30,7 +31,10 @@ from app.models.workload import (
     DailyWorkLogModel,
 )
 from app.schemas.workload import ActualPatch, DailyWorkLogCreate
-from app.services.workload_service import daily_dict
+from app.services.workload_service import daily_dict, total as entry_total
+from app.services.workload_analytic_service import (
+    comparison_dict, reference_hours,
+)
 from app.utils.pagination import paginate
 
 
@@ -80,23 +84,31 @@ def daily(
     # Aggregate entries per log first so multiple entries count as one observed day.
     entry = ActualWorkEntryModel
     days = query.with_entities(
-        log.id, log.work_date, log.status,
+        log.id, log.work_date, log.status, log.day_type,
         func.coalesce(func.sum(entry.duration_hours), 0).label("hours"),
     ).outerjoin(entry, entry.daily_log_id == log.id).group_by(
-        log.id, log.work_date, log.status
+        log.id, log.work_date, log.status, log.day_type
     ).subquery()
-    weekend = extract("dow", days.c.work_date).in_([0, 6])
+    # SQL dow starts on Sunday, Python weekday() starts on Monday.
+    weekend = extract("dow", days.c.work_date).notin_([(day + 1) % 7 for day in WORKDAYS])
     completed = days.c.status == DailyLogStatus.COMPLETED
-    count, hours, weekend_hours, completed_days = db.query(
+    reference_day = completed & ~weekend & days.c.day_type.notin_(EXCLUDED_DAY_TYPES)
+    count, hours, weekend_hours, completed_days, completed_hours, reference_days = db.query(
         func.count(days.c.id),
         func.sum(days.c.hours),
         func.sum(case((weekend, days.c.hours), else_=0)),
         func.sum(case((completed, 1), else_=0)),
+        func.sum(case((completed, days.c.hours), else_=0)),
+        func.sum(case((reference_day, 1), else_=0)),
     ).one()
 
     def serialize(pair):
         record, teacher = pair
         row = daily_dict(teacher, record)
+        row["comparison"] = (
+            comparison_dict(entry_total(record.entries), reference_hours(record.work_date, record.day_type))
+            if record.status == DailyLogStatus.COMPLETED else None
+        )
         if own_teacher_id is None:
             row["actual"].pop("comment", None)
             for item in row["actual"]["entries"]:
@@ -111,6 +123,12 @@ def daily(
         **paginate(query, page_no, page_size, serialize, total=count),
         "date_from": date_from,
         "date_to": report_date_to,
+        "reference_settings": {
+            "hours_per_day": float(HOURS_PER_DAY),
+            "excluded_day_types": EXCLUDED_DAY_TYPES,
+        },
+        "comparison": comparison_dict(completed_hours, HOURS_PER_DAY * reference_days)
+        if completed_days else None,
         "summary": {
             "actual_hours": float(hours or 0),
             "weekend_hours": float(weekend_hours or 0),

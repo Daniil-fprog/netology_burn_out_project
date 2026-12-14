@@ -670,6 +670,13 @@ def test_daily_workload_returns_one_date_or_period_report(
         "observed_days": 1,
         "completed_days": 1,
     }
+    assert report["reference_settings"] == {
+        "hours_per_day": 7.2,
+        "excluded_day_types": ["Выходной", "Отпуск", "Больничный"],
+    }
+    assert report["comparison"] == report["items"][0]["comparison"] == {
+        "hours": 3, "reference": 0, "delta": 3, "ratio": None, "label": "Выше ориентира"
+    }
     assert len(report["items"]) == 1
     assert report["items"][0]["actual"]["entries"] == [created_entry]
 
@@ -691,6 +698,9 @@ def test_daily_workload_returns_one_date_or_period_report(
         params={"date_from": "2026-11-21", "date_to": "2026-11-23", "page_size": 1, "page": 2},
     ).json()
     assert page["total"] == 2
+    assert page["comparison"] == {
+        "hours": 6, "reference": 7.2, "delta": -1.2, "ratio": -1 / 6, "label": "Ниже ориентира"
+    }
     assert [item["work_date"] for item in page["items"]] == ["2026-11-21"]
     assert page["summary"] == {
         "actual_hours": 6.0, "weekend_hours": 3.0, "observed_days": 2, "completed_days": 2

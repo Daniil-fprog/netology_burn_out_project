@@ -229,6 +229,18 @@ function checkRange(query) {
   if (query.date_from && query.date_to && query.date_from > query.date_to) throw new ApiError(422, 'date_from позже date_to');
 }
 
+const referenceSettings = {
+  hours_per_day: 36 / 5,
+  excluded_day_types: ['Выходной', 'Отпуск', 'Больничный'],
+};
+
+function compareTime(hours, reference) {
+  const delta = Number((hours - reference).toFixed(4));
+  const label = delta > 0 ? 'Выше ориентира' : delta < 0 ? 'Ниже ориентира'
+    : reference ? 'На уровне ориентира' : 'Нет рабочих дней';
+  return { hours, reference, delta, ratio: reference ? delta / reference : null, label };
+}
+
 function exportBlob(rows, format) {
   if (format === 'json') return new Blob([JSON.stringify(rows)], { type: 'application/json' });
   const cols = [...new Set(rows.flatMap((r) => Object.keys(r)))].sort();
@@ -492,11 +504,23 @@ const routes = [
         .filter((l) => ts[l.teacher_id] && l.work_date >= query.date_from && l.work_date <= to)
         .map((l) => dailyDict(ts[l.teacher_id], l, Boolean(own)));
       rows.sort((a, b) => (sort === 'date_desc' ? b.work_date.localeCompare(a.work_date) : a.work_date.localeCompare(b.work_date)));
+      let completedHours = 0;
+      let referenceHours = 0;
+      for (const row of rows) {
+        row.comparison = null;
+        if (row.actual.status !== 'completed') continue;
+        const excluded = dayjs(row.work_date).isoWeekday() > 5 || referenceSettings.excluded_day_types.includes(row.day_type);
+        row.comparison = compareTime(row.actual.total_hours, excluded ? 0 : referenceSettings.hours_per_day);
+        completedHours += row.comparison.hours;
+        referenceHours += row.comparison.reference;
+      }
       const weekendHours = rows.filter((r) => dayjs(r.work_date).isoWeekday() > 5).reduce((s, r) => s + r.actual.total_hours, 0);
       return {
         ...page(rows, query),
         date_from: query.date_from,
         date_to: to,
+        reference_settings: referenceSettings,
+        comparison: rows.some((r) => r.comparison) ? compareTime(completedHours, referenceHours) : null,
         summary: {
           actual_hours: rows.reduce((s, r) => s + r.actual.total_hours, 0),
           weekend_hours: weekendHours,

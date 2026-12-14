@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import dayjs from 'dayjs';
 import {
-  App, Button, Card, DatePicker, Dropdown, Grid, Pagination, Select, Table, Tabs,
+  App, Button, Card, DatePicker, Dropdown, Grid, Pagination, Select, Table, Tabs, Tag,
 } from 'antd';
 import { DownloadOutlined, DownOutlined, RightOutlined } from '@ant-design/icons';
 import { useSession } from '../session/SessionContext';
@@ -12,7 +12,7 @@ import {
 import { API_MODE } from '../api/http';
 import { surveysApi } from '../api/endpoints';
 import { saveBlob } from '../api/download';
-import { PageHead, StatusTag, fmtH } from '../components/common';
+import { PageHead, StatusTag } from '../components/common';
 import { TableSkeleton } from '../components/Skeletons';
 import ServerTable from '../components/ServerTable';
 import {
@@ -197,6 +197,17 @@ function ResponsesTab({ schoolId, range, setRange, isTeacher, canExport, teacher
   );
 }
 
+const timeNumber = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
+const signedTime = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2, signDisplay: 'exceptZero' });
+const signedPercent = new Intl.NumberFormat('ru-RU', { style: 'percent', maximumFractionDigits: 2, signDisplay: 'exceptZero' });
+
+function TimeResult({ comparison }) {
+  if (!comparison) return <span className="muted">—</span>;
+  const { reference, delta, label } = comparison;
+  const color = delta > 0 ? 'red' : delta < 0 ? 'blue' : reference ? 'green' : 'default';
+  return <Tag color={color} style={{ margin: 0 }}>{label}</Tag>;
+}
+
 function LogsTab({ schoolId, range, setRange, archived, isTeacher, teacherName, teacherOptions }) {
   const navigate = useNavigate();
   const [teacherId, setTeacherId] = useState();
@@ -205,6 +216,8 @@ function LogsTab({ schoolId, range, setRange, archived, isTeacher, teacherName, 
     dateFrom: fmtDate(range[0]), dateTo: fmtDate(range[1]), teacherId, sort: 'date_desc', page: pg.page, pageSize: pg.pageSize,
   });
   const s = query.data?.summary;
+  const period = query.data?.comparison;
+  const settings = query.data?.reference_settings;
   const tableQuery = useMemo(() => ({
     ...query,
     data: query.data && { ...query.data, items: query.data.items.map((r) => ({ ...r, id: r.actual.id })) },
@@ -215,9 +228,16 @@ function LogsTab({ schoolId, range, setRange, archived, isTeacher, teacherName, 
     ...(isTeacher ? [] : [{ title: 'Педагог', dataIndex: 'teacher_id', render: (v) => teacherName(v) }]),
     { title: 'Вид дня', dataIndex: 'day_type', render: (v) => <span className="muted">{v}</span> },
     { title: 'Статус', key: 'status', render: (_, r) => <StatusTag status={r.actual.status} /> },
-    { title: 'Всего, ч', key: 'total', align: 'right', render: (_, r) => <b className="num" style={{ color: colors.factText }}>{fmtH(r.actual.total_hours)}</b> },
-    { title: 'В школе', key: 'school', align: 'right', render: (_, r) => <span className="num">{fmtH(r.actual.at_school_hours)}</span> },
-    { title: 'Дома', key: 'home', align: 'right', render: (_, r) => <span className="num">{fmtH(r.actual.at_home_hours)}</span> },
+    { title: 'Всего, ч', key: 'total', align: 'right', render: (_, r) => <b className="num" style={{ color: colors.factText }}>{timeNumber.format(r.actual.total_hours)}</b> },
+    { title: 'В школе', key: 'school', align: 'right', render: (_, r) => <span className="num">{timeNumber.format(r.actual.at_school_hours)}</span> },
+    { title: 'Дома', key: 'home', align: 'right', render: (_, r) => <span className="num">{timeNumber.format(r.actual.at_home_hours)}</span> },
+    { title: 'Ориентир, ч', key: 'reference', align: 'right', className: 'num',
+      render: (_, r) => r.comparison ? timeNumber.format(r.comparison.reference) : '—' },
+    { title: 'Отклонение, ч', key: 'delta', align: 'right', className: 'num',
+      render: (_, r) => r.comparison ? signedTime.format(r.comparison.delta) : '—' },
+    { title: 'Отклонение, %', key: 'ratio', align: 'right', className: 'num',
+      render: (_, r) => r.comparison?.ratio == null ? '—' : signedPercent.format(r.comparison.ratio) },
+    { title: 'Итог', key: 'result', render: (_, r) => <TimeResult comparison={r.comparison} /> },
   ];
 
   return (
@@ -247,13 +267,22 @@ function LogsTab({ schoolId, range, setRange, archived, isTeacher, teacherName, 
       </div>
       {s && (
         <div className="summary-line">
-          <span>Всего <b>{fmtH(s.actual_hours)} ч</b></span>
-          <span>в выходные <b>{fmtH(s.weekend_hours)} ч</b></span>
+          <span>Всего <b>{timeNumber.format(s.actual_hours)} ч</b></span>
+          <span>в выходные <b>{timeNumber.format(s.weekend_hours)} ч</b></span>
           <span>журналов <b>{s.observed_days}</b></span>
           <span>завершено <b>{s.completed_days}</b></span>
         </div>
       )}
+      {period && (
+        <div className="summary-line">
+          <span>По завершённым журналам <b>{timeNumber.format(period.hours)} ч</b></span>
+          <span>ориентир <b>{timeNumber.format(period.reference)} ч</b></span>
+          <span>отклонение <b>{signedTime.format(period.delta)} ч{period.ratio != null && ` (${signedPercent.format(period.ratio)})`}</b></span>
+          <TimeResult comparison={period} />
+        </div>
+      )}
       <ServerTable
+        scroll={{ x: 'max-content' }}
         query={tableQuery}
         columns={columns}
         page={pg.page}
@@ -262,6 +291,13 @@ function LogsTab({ schoolId, range, setRange, archived, isTeacher, teacherName, 
         size="middle"
         onRow={isTeacher && !archived ? () => ({ onClick: () => navigate('/my/workload'), style: { cursor: 'pointer' } }) : undefined}
         locale={{ emptyText: 'За этот период журналов нет' }}
+        footer={() => settings && (
+          <span className="muted">
+            Ориентир — {timeNumber.format(settings.hours_per_day)} ч за рабочий день с завершённым журналом.{' '}
+            Исключённые типы дней — {settings.excluded_day_types.join(', ')}.{' '}
+            При нулевом ориентире процент не рассчитывается.
+          </span>
+        )}
       />
     </>
   );
