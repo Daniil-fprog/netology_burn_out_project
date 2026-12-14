@@ -59,6 +59,7 @@ def get_me(
                 "teacher_id": teacher.id if teacher else None,
                 "archived": bool(teacher and not teacher.is_active),
                 "started_on": teacher.started_on if teacher else None,
+                "restore_on": teacher.restore_on if teacher else None,
             }
             for school, teacher in schools.order_by(SchoolModel.name, SchoolModel.id)
         ],

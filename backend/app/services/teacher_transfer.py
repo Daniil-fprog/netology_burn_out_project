@@ -12,7 +12,7 @@ from app.core.enum import AuditAction, AuditEntityType, RoleCode
 from app.models import (
     AuditEventModel, DailyWorkLogModel, SurveyResponseModel, TeacherModel, UserSchoolAccessModel,
 )
-from app.schemas.teacher import TeacherArchive, TeacherTransfer
+from app.schemas.teacher import TeacherArchive, TeacherRestore, TeacherTransfer
 from app.services.survey_service import current_local_date
 
 
@@ -114,7 +114,39 @@ def _remember_period(profile):
     profile.archive_reason = None
 
 
-def change_period(db, school_id, teacher_id, data, actor_id):
+def _activate(profile, day):
+    _remember_period(profile)
+    profile.started_on = day
+    profile.ended_on = None
+    profile.restore_on = None
+    profile.is_active = True
+
+
+def _lock_sqlite(db):
+    # SQLite ignores FOR UPDATE. Serialize scheduling and activation before reading.
+    if db.get_bind().dialect.name == "sqlite":
+        connection = db.connection()
+        if not connection.connection.driver_connection.in_transaction:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+
+
+def activate_due_profiles(db, today):
+    due = db.query(TeacherModel).filter(TeacherModel.restore_on <= today, TeacherModel.is_active.is_(False))
+    if not db.query(due.exists()).scalar():
+        return
+    _lock_sqlite(db)
+    for profile in due.with_for_update().all():
+        _activate(profile, profile.restore_on)
+        db.add(AuditEventModel(
+            actor_id=None, action=AuditAction.UPDATE, entity_type=AuditEntityType.TEACHER,
+            entity_id=profile.id, school_id=profile.school_id, purpose="restore",
+            changes={"started_on": profile.started_on.isoformat(), "automatic": True},
+        ))
+    db.commit()
+
+
+def change_period(db, school_id, teacher_id, data: TeacherArchive | TeacherRestore | None, actor_id):
+    _lock_sqlite(db)
     profile = db.query(TeacherModel).filter_by(
         school_id=school_id, id=teacher_id
     ).with_for_update().first()
@@ -123,7 +155,18 @@ def change_period(db, school_id, teacher_id, data, actor_id):
     uid = profile.user_id
     archive = isinstance(data, TeacherArchive)
     today = current_local_date()
-    if archive:
+    changes = data.model_dump(mode="json") if data else {}
+    purpose = "archive" if archive else "restore"
+    if profile.restore_on:
+        changes["previous_restore_on"] = profile.restore_on.isoformat()
+        if profile.restore_on <= today:
+            raise HTTPException(409, "Дата восстановления уже наступила. Обновите список педагогов")
+    if data is None:
+        if not profile.restore_on:
+            raise HTTPException(409, "Восстановление не запланировано")
+        profile.restore_on = None
+        purpose = "cancel_restore"
+    elif archive:
         if not profile.is_active:
             raise HTTPException(409, "Профиль уже в архиве")
         dates = _record_dates(db, profile)
@@ -147,25 +190,25 @@ def change_period(db, school_id, teacher_id, data, actor_id):
     else:
         if profile.is_active or not profile.ended_on or not profile.started_on:
             raise HTTPException(409, "Для восстановления нужен завершённый период работы")
-        if not profile.ended_on < data.started_on <= today:
-            raise HTTPException(422, "Дата начала должна быть после последнего дня работы и не позже сегодня")
+        if data.started_on <= profile.ended_on:
+            raise HTTPException(422, "Дата начала должна быть после последнего дня работы")
         if uid is not None and db.query(TeacherModel).filter(
             TeacherModel.user_id == uid, TeacherModel.id != teacher_id,
-            TeacherModel.is_active.is_(True) | (TeacherModel.ended_on >= data.started_on),
+            TeacherModel.is_active.is_(True) | TeacherModel.restore_on.isnot(None) | (TeacherModel.ended_on >= data.started_on),
         ).first():
-            raise HTTPException(409, "Есть действующий профиль или пересечение периодов в другой школе")
-        _remember_period(profile)
-        profile.started_on = data.started_on
-        profile.ended_on = None
-        profile.is_active = True
+            raise HTTPException(409, "В другой школе уже есть действующий профиль, запланировано восстановление или пересекаются даты работы")
+        if data.started_on > today:
+            purpose = "reschedule_restore" if profile.restore_on else "schedule_restore"
+            profile.restore_on = data.started_on
+        else:
+            _activate(profile, data.started_on)
     db.add(AuditEventModel(
         actor_id=actor_id, action=AuditAction.UPDATE, entity_type=AuditEntityType.TEACHER,
-        entity_id=teacher_id, school_id=school_id, purpose="archive" if archive else "restore",
-        changes=data.model_dump(mode="json"),
+        entity_id=teacher_id, school_id=school_id, purpose=purpose, changes=changes,
     ))
     try:
         db.commit()
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(409, "Профиль изменился. Обновите список педагогов") from exc
-    return {"id": teacher_id, "is_active": profile.is_active}
+    return {"id": teacher_id, "is_active": profile.is_active, "restore_on": profile.restore_on}

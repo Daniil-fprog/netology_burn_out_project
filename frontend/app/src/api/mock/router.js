@@ -75,7 +75,7 @@ function teacherInSchool(schoolId, teacherId) {
 }
 
 const teacherOut = (t) => ({
-  started_on: t.started_on ?? t.created_at.slice(0, 10), ended_on: t.ended_on ?? null,
+  started_on: t.started_on ?? t.created_at.slice(0, 10), ended_on: t.ended_on ?? null, restore_on: t.restore_on ?? null,
   id: t.id, user_id: t.user_id, external_id: t.external_id, full_name: t.full_name, subject: t.subject, is_active: t.is_active,
 });
 const wtById = (id) => db.workTypes.find((w) => w.id === id);
@@ -259,13 +259,21 @@ function rememberPeriod(t) {
   t.archive_reason = null;
 }
 
+function activateTeacher(t, day) {
+  rememberPeriod(t);
+  Object.assign(t, { is_active: true, started_on: day, ended_on: null, restore_on: null });
+}
+
 const routes = [
-  ...['archive', 'restore'].map((action) => ({
+  ...['archive', 'restore', 'cancel-restore'].map((action) => ({
     method: 'POST', path: `/api/v1/schools/:schoolId/teachers/:teacherId/${action}`,
     handle: ({ user, params, body }) => {
       requireAdmin(user);
       const t = teacherInSchool(params.schoolId, params.teacherId);
-      if (action === 'archive') {
+      if (action === 'cancel-restore') {
+        if (!t.restore_on) throw new ApiError(409, 'Восстановление не запланировано');
+        t.restore_on = null;
+      } else if (action === 'archive') {
         const dates = [
           ...db.dailyLogs.filter((l) => l.teacher_id === t.id).map((l) => l.work_date),
           ...db.responses.filter((x) => x.teacher_id === t.id).map((x) => x.assessment_date),
@@ -277,10 +285,10 @@ const routes = [
         if (body.revoke_access && t.user_id) db.access[t.user_id] = (db.access[t.user_id] ?? []).filter((id) => id !== t.school_id);
       } else {
         const day = body.started_on;
-        if (!day || !t.ended_on || day <= t.ended_on || day > db.TODAY || (t.user_id && db.teachers.some((x) =>
-          x.user_id === t.user_id && (x.is_active || x.ended_on >= day)))) throw new ApiError(409, 'Проверьте периоды работы педагога');
-        rememberPeriod(t);
-        Object.assign(t, { is_active: true, started_on: day, ended_on: null });
+        if (!day || !t.ended_on || day <= t.ended_on || (t.user_id && db.teachers.some((x) =>
+          x.user_id === t.user_id && (x.is_active || x.restore_on || x.ended_on >= day)))) throw new ApiError(409, 'Проверьте периоды работы педагога');
+        if (day > dayjs().format('YYYY-MM-DD')) t.restore_on = day;
+        else activateTeacher(t, day);
       }
       return teacherOut(t);
     },
@@ -335,7 +343,7 @@ const routes = [
         .map(({ id, name, external_code }) => {
           const teacher = findOwnTeacher(user, id);
           return { id, name, external_code, teacher_id: teacher?.is_active || teacher?.ended_on ? teacher.id : null,
-            archived: Boolean(teacher?.ended_on), started_on: teacher?.started_on ?? null };
+            archived: Boolean(teacher?.ended_on), restore_on: teacher?.restore_on ?? null, started_on: teacher?.started_on ?? null };
         });
       return clone({ ...out, schools, roles: rolesOf(user) });
     },
@@ -823,6 +831,10 @@ function match(pattern, path) {
 
 export async function mockFetch({ method, path, query: rawQuery = {}, body, token, responseType }) {
   await latency();
+  const today = dayjs().format('YYYY-MM-DD');
+  for (const t of db.teachers) {
+    if (t.restore_on && t.restore_on <= today) activateTeacher(t, t.restore_on);
+  }
   const query = Object.fromEntries(Object.entries(rawQuery).filter(([, v]) => v != null && v !== '').map(([k, v]) => [k, String(v)]));
   const cleanPath = path.replace(/\/+$/, '') || '/';
   for (const route of routes) {

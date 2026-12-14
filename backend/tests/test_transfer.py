@@ -133,3 +133,41 @@ def test_archive_restore(client, db_session, test_user, other_user, auth_headers
     assert log.teacher_id == teacher.id and db.query(SurveyResponseModel).count() == 1
     assert not db.query(UserSchoolAccessModel).filter_by(user_id=other_user.id, school_id=a.id).count()
     assert db.query(UserRoleModel).filter_by(user_id=other_user.id).count() == 1
+
+
+def test_scheduled_restore(client, db_session, test_user, other_user, auth_headers, monkeypatch):
+    from app.services.teacher_transfer import activate_due_profiles
+
+    db, _, b, teacher, log, own, first = setup_profiles(db_session, test_user, other_user, client)
+    monkeypatch.setattr("app.services.teacher_transfer.current_local_date", lambda: date(2026, 12, 14))
+    url = f"{first}/teachers/{teacher.id}"
+    archive = {"ended_on": "2026-12-14", "archive_reason": "Увольнение"}
+    assert client.post(url + "/archive", headers=auth_headers, json=archive).status_code == 200
+    plan = {"started_on": "2026-12-15"}
+    assert client.post(url + "/restore", headers=own, json=plan).status_code == 403
+    scheduled = client.post(url + "/restore", headers=auth_headers, json=plan).json()
+    assert scheduled["restore_on"] == "2026-12-15" and not scheduled["is_active"]
+    assert client.get(first + "/teachers", headers=auth_headers).json()["items"][0]["restore_on"] == "2026-12-15"
+    assert client.post(url + "/cancel-restore", headers=own).status_code == 403
+    assert client.post(url + "/cancel-restore", headers=auth_headers).status_code == 200
+    activate_due_profiles(db, date(2026, 12, 15))
+    assert not teacher.is_active and teacher.restore_on is None
+    assert client.post(url + "/restore", headers=auth_headers, json=plan).status_code == 200
+    later = {"started_on": "2026-12-20"}
+    assert client.post(url + "/restore", headers=auth_headers, json=later).status_code == 200
+    other = TeacherModel(user_id=other_user.id, school_id=b.id, subject="Физика", external_id="2",
+                         started_on=date(2023, 1, 1), ended_on=date(2023, 12, 31), is_active=False)
+    db.add(other)
+    db.commit()
+    conflict = f"/api/v1/schools/{b.id}/teachers/{other.id}/restore"
+    assert client.post(conflict, headers=auth_headers, json=later).status_code == 409
+    activate_due_profiles(db, date(2026, 12, 19))
+    assert not teacher.is_active and not teacher.previous_periods
+    activate_due_profiles(db, date(2026, 12, 20))
+    activate_due_profiles(db, date(2026, 12, 21))
+    assert teacher.is_active and teacher.started_on == date(2026, 12, 20)
+    assert teacher.ended_on is None and teacher.restore_on is None
+    assert len(teacher.previous_periods) == 1 and teacher.previous_periods[0]["end"] == "2026-12-14"
+    assert log.teacher_id == teacher.id
+    assert db.query(AuditEventModel).filter_by(purpose="restore").count() == 1
+    assert client.post(url + "/cancel-restore", headers=auth_headers).status_code == 409

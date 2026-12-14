@@ -47,6 +47,7 @@ export function SessionProvider({ children }) {
     enabled: Boolean(token),
     staleTime: 30_000,
     refetchOnWindowFocus: true,
+    refetchInterval: (q) => q.state.data?.schools.some((s) => s.archived) ? 60_000 : false,
     queryFn: async ({ signal }) => {
       const me = await authApi.me({ signal });
       return { me, ...sessionAccess(me) };

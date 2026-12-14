@@ -146,6 +146,7 @@ function AccessCard({ user, schools, profiles }) {
           return (
             <div key={p.id}>
               {schoolName} · {p.subject}{!p.is_active && ' · Архив'}
+              {p.restore_on && ` · Восстановление с ${dayjs(p.restore_on).format('DD.MM.YYYY')}`}
               {p.is_active && teacher && memberships.isSuccess && !memberships.data.includes(p.school_id) && !admin && (
                 <Alert type="warning" message={`Для работы преподавателем необходимо предоставить доступ к школе «${schoolName}».`} />
               )}

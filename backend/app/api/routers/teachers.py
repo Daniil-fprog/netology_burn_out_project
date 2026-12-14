@@ -137,6 +137,7 @@ def list_teachers(
             "id": teacher.id,
             "started_on": teacher.started_on or teacher.created_at.date(),
             "ended_on": teacher.ended_on,
+            "restore_on": teacher.restore_on,
             **({"archive_reason": teacher.archive_reason, "previous_periods": teacher.previous_periods} if admin else {}),
             "user_id": teacher.user_id,
             "external_id": teacher.external_id,
@@ -160,3 +161,10 @@ def restore(school_id: str, teacher_id: str, data: TeacherRestore,
             db: Session = Depends(get_db), user: UserModel = Depends(get_current_user)):
     require_school_access(db, user.id, school_id, {RoleCode.SYSTEM_ADMIN})
     return change_period(db, school_id, teacher_id, data, user.id)
+
+
+@router.post("/schools/{school_id}/teachers/{teacher_id}/cancel-restore")
+def cancel_restore(school_id: str, teacher_id: str,
+                   db: Session = Depends(get_db), user: UserModel = Depends(get_current_user)):
+    require_school_access(db, user.id, school_id, {RoleCode.SYSTEM_ADMIN})
+    return change_period(db, school_id, teacher_id, None, user.id)
