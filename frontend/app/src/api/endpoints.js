@@ -19,6 +19,9 @@ export const usersApi = {
 };
 
 export const schoolsApi = {
+  colleagues: (schoolId, page, opts) => request('GET', `${school(schoolId)}/colleagues`, {
+    ...opts, query: { page, page_size: 200 },
+  }),
   list: (opts) => request('GET', `${V1}/schools`, opts),
   create: (body) => request('POST', `${V1}/schools`, { body }),
   teachers: (schoolId, { subject, page = 1, pageSize = 50 } = {}, opts) => request('GET', `${school(schoolId)}/teachers`, {
@@ -43,7 +46,7 @@ export const workloadApi = {
     ...opts, query: { teacher_id: teacherId, date_from: dateFrom, date_to: dateTo, sort, page, page_size: pageSize },
   }),
   create: (schoolId, body) => request('POST', `${school(schoolId)}/workload/daily`, { body }),
-  patch: (schoolId, recordId, body) => request('PATCH', `${school(schoolId)}/workload/daily/${recordId}`, { body }),
+  patch: (schoolId, recordId, body, ifMatch) => request('PATCH', `${school(schoolId)}/workload/daily/${recordId}`, { body, ifMatch }),
 };
 
 export const surveysApi = {

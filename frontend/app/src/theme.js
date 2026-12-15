@@ -1,8 +1,8 @@
 export const colors = {
-  primary: '#1F7A6D',
-  bg: '#F4F7F6',
+  primary: '#187568',
+  bg: '#F5F7F8',
   surface: '#FFFFFF',
-  text: '#1E2B28',
+  text: '#192D2A',
   muted: '#55625F',
   border: '#DCE5E2',
   soft: '#E3F1EE',
@@ -35,7 +35,9 @@ export const antTheme = {
     colorBgLayout: colors.bg,
     fontFamily: "'Golos Text', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
     fontSize: 16,
-    borderRadius: 8,
+    borderRadius: 10,
+    controlHeight: 38,
+    controlHeightLG: 46,
     colorInfoBg: colors.soft,
     colorInfoBorder: '#A6D3CB',
     colorTextPlaceholder: '#76837F',
@@ -43,6 +45,7 @@ export const antTheme = {
   components: {
     Layout: { siderBg: '#FFFFFF', headerBg: '#FFFFFF', headerHeight: 56, headerPadding: '0 16px' },
     Menu: { itemSelectedBg: colors.soft, itemSelectedColor: colors.primary },
-    Card: { paddingLG: 20 },
+    Card: { paddingLG: 22, borderRadiusLG: 16, headerFontSize: 18 },
+    Button: { fontWeight: 500, primaryShadow: 'none' },
   },
 };

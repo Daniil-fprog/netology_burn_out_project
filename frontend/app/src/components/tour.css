@@ -1,0 +1,24 @@
+.heading-with-help { display: flex; gap: 6px; align-items: center; }
+.heading-with-help h1 { min-width: 0; overflow-wrap: anywhere; }
+.tour-question.ant-btn { color: var(--muted); flex: none; font-size: 18px; }
+.tour-question.ant-btn:hover { color: var(--primary); background: var(--soft); }
+.site-tour { position: fixed; inset: 0; border: none; padding: 0; margin: 0; width: 100vw; height: 100%; max-width: none; max-height: none; overflow: hidden; background: transparent; color: var(--text); font: inherit; }
+.site-tour::backdrop { background: transparent; }
+html:has(.site-tour[open]) { overflow: hidden; }
+.tour-frame { position: absolute; border-radius: 14px; outline: 2px solid #75dac1; box-shadow: 0 0 0 200vmax #081e20ab; }
+.site-tour:has(.tour-frame[hidden]) { background: #081e20ab; }
+.tour-panel { position: absolute; width: min(358px, calc(100vw - 28px)); max-height: calc(100dvh - 28px); box-sizing: border-box; overflow-x: hidden; overflow-y: auto; overflow-wrap: anywhere; background: var(--surface); border-radius: 16px; padding: 14px 20px 18px; outline: none; box-shadow: 0 12px 44px #0b1d2640; }
+.tour-panel header, .tour-panel footer { display: flex; align-items: center; gap: 8px; }
+.tour-panel header { justify-content: space-between; font-size: 14px; font-weight: 600; color: var(--primary); }
+.tour-panel progress { display: block; box-sizing: border-box; width: 100%; height: 5px; accent-color: var(--primary); margin: 4px 0 16px; }
+.tour-panel h2 { margin: 0; font-size: 20px; line-height: 1.25; }
+.tour-panel p { font-size: 15px; line-height: 1.5; margin: 8px 0 20px; color: var(--muted); }
+.tour-panel footer { justify-content: flex-end; flex-wrap: wrap; }
+.tour-panel footer .ant-btn { padding-inline: 12px; min-height: 40px; }
+.tour-panel footer .ant-btn-link { margin-right: auto; padding-inline: 0; }
+@media (max-width: 480px) {
+  .tour-panel { padding: 10px 14px 14px; }
+  .tour-panel footer .ant-btn { font-size: 14px; }
+  .tour-panel p { font-size: 14px; }
+}
+@media print { .tour-question, .site-tour, .guide-welcome { display: none !important; } }

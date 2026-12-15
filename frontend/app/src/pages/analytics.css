@@ -1,0 +1,82 @@
+.analytics-page .kpi-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.analytics-page .kpi-value { font-size: clamp(21px, 2vw, 28px); }
+.analytics-page .kpi-grid .ant-card-body { padding: 16px; }
+.analytics-tools, .comparison, .annual { margin-bottom: 16px; }
+.analytics-page .ant-card-head-wrapper { flex-wrap: wrap; padding-block: 12px; gap: 8px; }
+.analytics-page .ant-card-head-title { white-space: normal; }
+.analytics-page .ant-card-extra { margin-inline-start: 0; font-size: 13px; }
+.analytics-page .day-stack {
+  background: none;
+  border: 0;
+  cursor: pointer;
+  padding: 0;
+  width: 100%;
+  max-width: 66px;
+  justify-self: center;
+}
+.analytics-page .day-stack[aria-pressed=true], .analytics-page .day-stack:hover { background: var(--soft); }
+.analytics-page .day-stack:focus-visible { outline-offset: -2px; }
+.chart-selected { background: var(--soft); padding: 12px; border-radius: 10px; margin: 12px 0 0; font-size: 14px; }
+.chart-nav, .annual-guide { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; font-size: 14px; color: var(--muted); }
+.annual-grid { display: grid; grid-template-rows: repeat(7, 1fr); grid-auto-flow: column; grid-auto-columns: minmax(12px, 1fr); gap: 3px; overflow: auto; }
+.annual-grid button { aspect-ratio: 1; border: 0; border-radius: 3px; background: var(--bg); padding: 0; cursor: pointer; }
+.annual-grid button:disabled { cursor: default; }
+.annual-grid button:not(:disabled):hover { outline: 2px solid var(--fact-text); outline-offset: -2px; }
+.annual-guide { flex-wrap: wrap; gap: 8px; margin: 10px 0 0; font-size: 13px; }
+.comparison table { border-collapse: collapse; text-align: right; width: 100%; font-variant-numeric: tabular-nums; font-size: 15px; }
+.comparison th { font-weight: 500; }
+.comparison th:first-child { text-align: left; }
+.comparison td, .comparison th { padding: 9px 4px; }
+.comparison tbody tr { border-top: 1px solid var(--border); }
+.comparison thead { color: var(--muted); }
+.comparison p { margin: 12px 0 0; color: var(--muted); font-size: 14px; }
+.print-days, .print-title { display: none; }
+.analytics-page .day-row-label { overflow-wrap: anywhere; line-height: 1.2; }
+@media (max-width: 1199px) {
+  .analytics-page .kpi-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .analytics-page .kpi-grid > * { grid-column: span 2; }
+  .analytics-page .kpi-grid > :nth-last-child(-n+2) { grid-column: span 3; }
+}
+@media (max-width: 670px) {
+  .analytics-page .kpi-grid { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .analytics-page .kpi-grid > *, .analytics-page .kpi-grid > :nth-last-child(-n+2) { grid-column: auto; }
+  .analytics-page .kpi-grid > :first-child { grid-column: 1/-1; }
+  .analytics-page .ant-card .ant-card-body { padding: 12px; }
+  .analytics-page .filter-bar, .analytics-page .ant-picker { width: 100%; min-width: 0; }
+  .analytics-page .day-grid { gap: 2px; }
+  .analytics-page .day-row-label, .analytics-page .day-label { font-size: 11px; }
+  .analytics-page .day-grid--bars { height: 135px; }
+  .analytics-page .ant-card-head { padding-inline: 12px; }
+  .analytics-page .ant-card-head-title { flex-basis: 100%; }
+  .analytics-page .ant-segmented-item-label { padding-inline: 7px; font-size: 14px; }
+  .comparison table { font-size: clamp(11px,3vw,14px); }
+  .comparison td, .comparison th { padding-inline: 2px; overflow-wrap: anywhere; }
+}
+@media print {
+  :root, :root[data-theme=dark] {
+    color-scheme: light;
+    --bg: #fff;
+    --surface: #fff;
+    --text: #192d2a;
+    --muted: #344941;
+    --border: #ccd8d1;
+    --soft: #e2f2ec;
+    --primary: #187568;
+    --fact-text: #994d0f;
+    --fact-soft: #fcf0e3;
+  }
+  .side-wrap, .dev-banner, .m-top, .tabbar, .analytics-tools, .analytics-page .filter-bar, .chart-nav,
+  .shell-content > .ant-alert, .annual, .comments-note { display: none !important; }
+  .print-title { display: block; margin-bottom: 16px; }
+  .analytics-page { padding: 0; }
+  .analytics-page .ant-card { break-inside: avoid; background: white; color: black; }
+  .analytics-page .ant-card-head { color: black; }
+  .analytics-page .day-report { break-inside: auto; }
+  .day-report .day-chart-scroll, .day-report .legend { display: none; }
+  .print-days { display: table; border-collapse: collapse; width: 100%; text-align: center; font-size: 10px; }
+  .print-days tr { break-inside: avoid; }
+  .print-days th, .print-days td { padding: 4px; border: 1px solid var(--border); }
+  .analytics-page * { print-color-adjust: exact; }
+  .shell, .shell-main { display: block; }
+  .shell-content { padding-bottom: 0; }
+}

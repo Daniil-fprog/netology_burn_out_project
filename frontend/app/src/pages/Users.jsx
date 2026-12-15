@@ -1,16 +1,21 @@
-import { useMemo, useState } from 'react';
-import dayjs from 'dayjs';
-import { useQueries } from '@tanstack/react-query';
-import {
-  Alert, App, AutoComplete, Button, Card, Drawer, Empty, Form, Grid, Input, Select, Table,
-} from 'antd';
+import { useState } from 'react';
+import { Alert, App, AutoComplete, Button, Drawer, Form, Input, Select } from 'antd';
 import { CheckOutlined, MinusOutlined } from '@ant-design/icons';
+import dayjs from 'dayjs';
 import { useSession, ROLE_LABELS } from '../session/SessionContext';
 import { useSchoolAdmin, useSchools, useUserAccess, useUsers } from '../api/queries';
-import { schoolsApi } from '../api/endpoints';
 import { PageHead } from '../components/common';
-import SearchInput from '../components/SearchInput';
-import { TableSkeleton } from '../components/Skeletons';
+import AccountList from './AccountList';
+import { accessState, needsSetup } from './accessState';
+import { useProfileIndex } from './directoryData';
+
+function ProfileStatus({ profile, profilesResolved, schoolById }) {
+  if (profile) {
+    const school = schoolById.get(profile.school_id);
+    return <>{profile.subject}{school ? ` / ${school.name}` : ''}{profile.is_active ? '' : ' / профиль неактивен'}</>;
+  }
+  return profilesResolved ? 'Профиль педагога не связан' : 'Связь с профилем не проверена';
+}
 
 const ROLES = ['teacher', 'director', 'head', 'group_head', 'system_admin'];
 
@@ -22,11 +27,12 @@ const RIGHTS = {
   system_admin: [[true, 'Все школы, пользователи, справочник работ'], [true, 'Деактивация анкет']],
 };
 
-function AccessCard({ user, schools, profiles }) {
+function AccessCard({ user, schools, profiles, profilesResolved }) {
   const { message, modal } = App.useApp();
   const { user: me } = useSession();
   const { roles, memberships, grant, revoke, addMember, removeMember } = useUserAccess(user.id);
   const { createTeacher } = useSchoolAdmin();
+  const [current, setCurrent] = useState(null);
   const [role, setRole] = useState();
   const [schoolId, setSchoolId] = useState();
   const busy = [grant, revoke, addMember, removeMember, createTeacher].some((m) => m.isPending);
@@ -35,12 +41,16 @@ function AccessCard({ user, schools, profiles }) {
   const availableSchools = schools.filter((s) => !memberships.data?.includes(s.id));
   const admin = roles.data?.includes('system_admin');
   const teacher = roles.data?.includes('teacher');
+  const state = accessState(user, roles.data, memberships.data, profilesResolved ? profiles : undefined);
+  const step = (current === 'profile' && !teacher && !profiles.length ? null : current) ?? (needsSetup(state) ? state.key : 'role');
+  const steps = [['role', 'Роль'], ['school', 'Школа'], ...(teacher || profiles.length ? [['profile', 'Профиль']] : [])];
   const rowStyle = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 };
 
-  const save = async (mutation, value, text, reset) => {
+  const save = async (mutation, value, text, reset, next) => {
     try {
       await mutation.mutateAsync(value);
       reset?.(undefined);
+      if (next) setCurrent(next);
       message.success(text);
     } catch (e) {
       message.error(e.message);
@@ -68,14 +78,13 @@ function AccessCard({ user, schools, profiles }) {
   });
 
   return (
-    <Card className="side-card" aria-label="Доступ пользователя">
-      <code className="code">{user.login}</code>
-      <h2 className="side-card-title">{user.name}</h2>
-      <div className="muted" style={{ fontSize: 14 }}>
-        {user.phone ? `${user.phone} · ` : ''}с {user.created_at ? dayjs(user.created_at).format('D MMM YYYY') : '—'}
+    <section aria-label="Доступ пользователя">
+      <div className="access-steps" aria-label="Настройка доступа">
+        {steps.map(([key, label], i) => <button key={key} type="button" disabled={busy} aria-pressed={step === key}
+          onClick={() => setCurrent(key)}>{i + 1}. {label}</button>)}
       </div>
-
-      <div className="side-card-section">
+      <p className="directory-helper">{needsSetup(state) ? state.label + '. ' : ''}Каждый шаг сохраняется отдельно.</p>
+      <div className="side-card-section" hidden={step !== 'role'}>
         <div className="side-field-label">Назначенные роли</div>
         {roles.isPending ? 'Загрузка…' : roles.isError ? (
           <Alert type="error" message={roles.error.message} action={<Button onClick={() => roles.refetch()}>Повторить</Button>} />
@@ -107,13 +116,13 @@ function AccessCard({ user, schools, profiles }) {
               </div>
             )}
             <Button type="primary" disabled={busy || !availableRoles.includes(role)} loading={grant.isPending}
-              onClick={() => save(grant, role, 'Роль назначена', setRole)}>Назначить роль</Button>
+              onClick={() => save(grant, role, 'Роль назначена', setRole, role === 'system_admin' ? 'role' : 'school')}>Назначить роль</Button>
           </>
         )}
         <div className="muted" style={{ marginTop: 8 }}>Роли действуют во всех доступных школах.</div>
       </div>
 
-      <div className="side-card-section">
+      <div className="side-card-section" hidden={step !== 'school'}>
         <div className="side-field-label">Доступ к школам</div>
         {admin && <Alert type="info" message="Администратору доступны все школы. Ниже указаны отдельные привязки, которые сохранятся после снятия роли." />}
         {memberships.isPending ? 'Загрузка…' : memberships.isError ? (
@@ -134,12 +143,13 @@ function AccessCard({ user, schools, profiles }) {
               options={availableSchools.map((s) => ({ value: s.id, label: s.name }))}
             />
             <Button type="primary" disabled={busy || !availableSchools.some((s) => s.id === schoolId)} loading={addMember.isPending}
-              onClick={() => save(addMember, schoolId, 'Школа добавлена', setSchoolId)}>Выдать доступ</Button>
+              onClick={() => save(addMember, schoolId, 'Школа добавлена', setSchoolId, teacher ? 'profile' : 'school')}>Выдать доступ</Button>
           </>
         )}
       </div>
 
-      <div className="side-card-section">
+      <div className="side-card-section" hidden={step !== 'profile'}>
+        {!profilesResolved && <Alert type="info" message="Дождитесь проверки профилей во всех школах." />}
         <div className="side-field-label">Профиль педагога</div>
         {profiles.map((p) => {
           const schoolName = schools.find((s) => s.id === p.school_id)?.name;
@@ -153,12 +163,13 @@ function AccessCard({ user, schools, profiles }) {
             </div>
           );
         })}
-        {!profiles.length && !teacher && <span className="muted">Профиль не создан</span>}
-        {!profiles.length && teacher && (
+        {profilesResolved && !profiles.length && !teacher && <span className="muted">Профиль не создан</span>}
+        {profilesResolved && !profiles.length && teacher && (
           <>
             <p className="muted">Для работы преподавателем нужен профиль в одной из назначенных школ.</p>
             {linked.length > 0 && (
-              <Form key={linked.map((s) => s.id).join()} layout="vertical" disabled={busy} onFinish={(v) => save(createTeacher, {
+              <Form key={linked.map((s) => s.id).join()} layout="vertical" disabled={busy}
+                initialValues={{ school_id: linked.length === 1 ? linked[0].id : undefined }} onFinish={(v) => save(createTeacher, {
                 schoolId: v.school_id,
                 body: { user_id: user.id, full_name: user.name, external_id: v.external_id.trim(), subject: v.subject.trim() },
               }, 'Профиль создан')}>
@@ -177,96 +188,52 @@ function AccessCard({ user, schools, profiles }) {
           </>
         )}
       </div>
-    </Card>
+    </section>
   );
 }
 
 export default function Users() {
-  const users = useUsers();
-  const schoolsQ = useSchools();
-  const schools = schoolsQ.data ?? [];
-  const teacherLists = useQueries({
-    queries: schools.map((s) => ({
-      queryKey: ['schools', s.id, 'teachers', 'profiles'],
-      queryFn: async ({ signal }) => {
-        const profiles = [];
-        for (let page = 1; ; page += 1) {
-          const { items, total } = await schoolsApi.teachers(s.id, { page, pageSize: 200 }, { signal });
-          profiles.push(...items.map((t) => ({ ...t, school_id: s.id })));
-          if (!items.length || profiles.length >= total) return profiles;
-        }
-      },
-    })),
-  });
-  const profilesByUser = useMemo(() => {
-    const map = {};
-    teacherLists.forEach((q) => {
-      for (const t of q.data ?? []) {
-        if (t.user_id) (map[t.user_id] ??= []).push(t);
-      }
-    });
-    return map;
-  }, [teacherLists]);
-  const { user: me } = useSession();
-  const [q, setQ] = useState('');
+  const { user: me, role } = useSession();
+  const isAdmin = role === 'system_admin';
+  const users = useUsers({ enabled: isAdmin });
+  const schools = useSchools();
+  const schoolList = isAdmin ? schools.data ?? [] : [];
+  const schoolById = new Map(schoolList.map((school) => [school.id, school]));
+  const index = useProfileIndex(schoolList);
+  const profilesResolved = schools.isSuccess && !index.pending && !index.failed;
   const [selectedId, setSelectedId] = useState(null);
-  const wide = Grid.useBreakpoint().xl;
-
-  const rows = useMemo(() => {
-    const s = q.toLowerCase();
-    return (users.data ?? []).filter((u) => !s || u.name.toLowerCase().includes(s) || u.login.toLowerCase().includes(s));
-  }, [users.data, q]);
-  const selected = rows.find((u) => u.id === selectedId) ?? null;
-
-  const columns = [
-    {
-      title: 'Пользователь',
-      dataIndex: 'name',
-      render: (v, u) => (
-        <>
-          <div style={{ fontWeight: 500 }}>{v}{u.id === me.id && <span className="muted"> · вы</span>}</div>
-          <code className="code">{u.login}</code>
-          {u.created_at && <span className="muted" style={{ fontSize: 12 }}> · с {dayjs(u.created_at).format('D MMM YYYY')}</span>}
-        </>
-      ),
-    },
-    { title: 'Педагог', key: 'teacher', render: (_, u) => (profilesByUser[u.id]?.length ? profilesByUser[u.id].map((t) => t.subject).join(', ') : <span className="muted">—</span>) },
-    { title: 'Статус', dataIndex: 'is_active', render: (v) => (v ? <span style={{ color: '#145A50' }}>активен</span> : <span className="muted">отключён</span>) },
-  ];
-
-  const card = selected && <AccessCard key={selected.id} user={selected} schools={schools} profiles={profilesByUser[selected.id] ?? []} />;
+  const accounts = users.data ?? [];
+  const selected = accounts.find((account) => account.id === selectedId);
+  const usersForbidden = !isAdmin || users.error?.status === 403;
+  const usersError = usersForbidden ? 'У вас нет прав на просмотр пользователей.' : users.isError ? 'Не удалось загрузить пользователей.' : null;
 
   return (
-    <div className="page">
-      <PageHead
-        title="Пользователи и доступ"
-        sub="Люди регистрируются сами на странице входа. Здесь вы связываете их со школой, ролью и профилем педагога."
-      />
-      <div className="with-aside with-aside--wide">
-        <Card style={{ minWidth: 0 }}>
-          <div className="filter-bar" style={{ marginBottom: 12 }}>
-            <SearchInput value={q} onSearch={setQ} placeholder="Имя или логин" style={{ width: 280, maxWidth: '100%' }} />
+    <div className="page directory-page">
+      <PageHead title="Пользователи и доступ" />
+      <section className="directory-panel" aria-label="Учётные записи">
+        {isAdmin && (schools.isError || index.failed) && (
+          <Alert style={{ marginBottom: 12 }} type="warning" showIcon message="Не удалось проверить связь с профилями во всех школах." action={<Button size="small" onClick={() => { if (schools.isError) schools.refetch(); index.refresh(); }}>Повторить</Button>} />
+        )}
+        <AccountList users={users} me={me} schools={schoolList} index={index} ready={profilesResolved}
+          error={usersError} forbidden={usersForbidden} onOpen={setSelectedId} />
+      </section>
+      <Drawer title="Пользователь и доступ" open={Boolean(selected) && !usersForbidden} onClose={() => setSelectedId(null)} size="default" destroyOnHidden>
+        {selected && (
+          <div className="directory-details">
+            <h2>{selected.name}</h2>
+            <dl>
+              <dt>Логин</dt><dd>{selected.login}</dd>
+              {selected.phone && <><dt>Телефон</dt><dd>{selected.phone}</dd></>}
+              {selected.created_at && <><dt>Регистрация</dt><dd>{dayjs(selected.created_at).format('DD.MM.YYYY')}</dd></>}
+              <dt>Аккаунт</dt><dd>{selected.is_active ? 'Активен' : 'Неактивен'}</dd>
+              {index.profiles.has(selected.id) && <><dt>Профиль</dt><dd><ProfileStatus profile={index.profiles.get(selected.id)[0]} profilesResolved={profilesResolved} schoolById={schoolById} /></dd></>}
+            </dl>
+            {schools.isPending && <p className="directory-helper">Загружаем школы…</p>}
+            {schools.isError && <p className="directory-helper">Выдача доступа станет доступна после загрузки школ.</p>}
+            {schools.isSuccess && <AccessCard key={selected.id} user={selected} schools={schoolList} profiles={index.profiles.get(selected.id) ?? []} profilesResolved={profilesResolved} />}
           </div>
-          {users.isPending ? <TableSkeleton rows={8} /> : (
-            <Table
-              rowKey="id"
-              dataSource={rows}
-              columns={columns}
-              size="middle"
-              pagination={{ pageSize: 20, hideOnSinglePage: true, showTotal: (total, [a, b]) => `${a}–${b} из ${total}` }}
-              rowClassName={(u) => (u.id === selectedId ? 'row-selected' : '')}
-              onRow={(u) => ({ onClick: () => setSelectedId(u.id), style: { cursor: 'pointer' } })}
-              locale={{ emptyText: 'Никого не нашли' }}
-            />
-          )}
-        </Card>
-        {wide && (card ?? <Card className="side-card"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Выберите пользователя, чтобы выдать доступ" /></Card>)}
-      </div>
-      {!wide && (
-        <Drawer open={Boolean(selected)} onClose={() => setSelectedId(null)} placement="bottom" height="90%" title="Доступ пользователя" styles={{ body: { padding: 0 } }}>
-          {card}
-        </Drawer>
-      )}
+        )}
+      </Drawer>
     </div>
   );
 }

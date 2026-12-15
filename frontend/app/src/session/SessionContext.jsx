@@ -1,5 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { clearSurveyDrafts, hasSurveyChanges } from '../surveys/drafts';
+import { clearWorkloadDrafts, hasWorkloadChanges } from '../pages/workload/storage';
 import { authApi } from '../api/endpoints';
 import { clearToken, getToken, setToken } from '../api/tokenStore';
 import { setUnauthorizedHandler } from '../api/http';
@@ -15,7 +17,7 @@ export const ROLE_LABELS = {
 const SCHOOL_KEY = 'school_id';
 const readSchool = () => { try { return localStorage.getItem(SCHOOL_KEY); } catch { return null; } };
 
-// The UI shows one workspace. Prefer management roles for multi-role accounts.
+// у пользователя с несколькими ролями приоритет имеет управление
 function sessionAccess({ roles, schools }) {
   if (roles.includes('system_admin')) return { role: 'system_admin', schools };
   const manager = ['group_head', 'head', 'director'].find((role) => roles.includes(role));
@@ -35,6 +37,8 @@ export function SessionProvider({ children }) {
   const [schoolId, setSchoolIdState] = useState(readSchool);
 
   const logout = useCallback(() => {
+    clearSurveyDrafts();
+    clearWorkloadDrafts();
     clearToken();
     setTokenState(null);
     qc.clear();
@@ -57,6 +61,8 @@ export function SessionProvider({ children }) {
   const login = useCallback(async (loginName, password) => {
     const res = await authApi.login(loginName, password);
     qc.clear();
+    clearSurveyDrafts();
+    clearWorkloadDrafts();
     setToken(res.access_token);
     setTokenState(res.access_token);
   }, [qc]);
@@ -91,6 +97,9 @@ export function SessionProvider({ children }) {
       teacherId: school?.teacher_id ?? null,
       setSchoolId,
       ...base,
+      logout: () => {
+        if (!(hasSurveyChanges() || hasWorkloadChanges()) || window.confirm('При выходе несохранённые правки в этой вкладке удалятся. Выйти из аккаунта?')) logout();
+      },
     };
   }, [token, sessionQuery.isPending, sessionQuery.isError, sessionQuery.error, sessionQuery.data, schoolId, login, logout, register, setSchoolId, refresh]);
 
