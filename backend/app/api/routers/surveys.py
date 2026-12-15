@@ -16,6 +16,7 @@ from app.core.enum import (
     AuditAction,
     AuditEntityType,
     RoleCode,
+    SurveyCadence,
     SurveyExportPurpose,
     SurveyResponseStatus,
     SurveyTemplateStatus,
@@ -85,7 +86,10 @@ def list_surveys(
     today = current_local_date()
     scheduled = not catalog and RoleCode.TEACHER in roles and not is_system_admin
     midnight = datetime.combine(today + timedelta(days=1), datetime.min.time(), ZoneInfo(APP_TIMEZONE))
-    query = db.query(SurveyTemplateModel)
+    # Ранее импортированные шаблоны с неизвестным расписанием не должны ломать список.
+    query = db.query(SurveyTemplateModel).filter(
+        SurveyTemplateModel.cadence.in_(list(SurveyCadence))
+    )
     if not is_system_admin:
         query = query.filter_by(
             status=SurveyTemplateStatus.PUBLISHED,
@@ -155,18 +159,16 @@ async def import_templates(
     """Проверяет JSON-каталог опросов или импортирует его новые версии и вопросы."""
 
     require_school_access(db, user.id, school_id, {RoleCode.SYSTEM_ADMIN})
+    raw = await file.read(2_000_001)
+    if len(raw) > 2_000_000:
+        raise HTTPException(413, "Размер каталога превышает 2 МБ")
     try:
-        catalog = json.loads((await file.read(2_000_001)).decode("utf-8"))
-    except Exception as exc:
+        catalog = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError) as exc:
         raise HTTPException(status_code=400, detail=f"Неверный JSON: {exc}") from exc
-    if dry_run:
-        surveys = catalog.get("surveys", [])
-        return {
-            "valid": bool(surveys),
-            "templates": len(surveys),
-            "questions": sum(len(item.get("questions", [])) for item in surveys),
-        }
-    return seed_surveys(db, catalog)
+    if not isinstance(catalog, dict):
+        raise HTTPException(422, "Ожидается объект с массивом surveys")
+    return seed_surveys(db, catalog, dry_run=dry_run)
 
 
 @router.post("/schools/{school_id}/survey-responses", status_code=201, response_model=out.SavedResponse)

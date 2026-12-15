@@ -14,13 +14,22 @@ def test_health_check_stays_unversioned(client):
     assert client.get("/api/v1/health").status_code == 404
 
 
-def test_openapi_oauth_flow_uses_versioned_login(client):
+def test_openapi_oauth_flow_uses_form_and_issues_valid_token(client, test_user, test_user_data):
     schema = client.get("/openapi.json").json()
     security_schemes = schema["components"]["securitySchemes"]
     oauth_scheme = next(
         item for item in security_schemes.values() if item["type"] == "oauth2"
     )
-    assert oauth_scheme["flows"]["password"]["tokenUrl"] == "/api/v1/users/login"
+    url = oauth_scheme["flows"]["password"]["tokenUrl"]
+    assert url == "/api/v1/users/token"
+    assert "application/x-www-form-urlencoded" in schema["paths"][url]["post"]["requestBody"]["content"]
+    form = {"username": test_user.login, "password": test_user_data["password"], "grant_type": "password"}
+    response = client.post(url, data=form)
+    assert response.status_code == 200
+    headers = {"Authorization": "Bearer " + response.json()["access_token"]}
+    assert client.get("/api/v1/users/me", headers=headers).json()["login"] == test_user.login
+    assert client.post(url, data={**form, "password": "wrong"}).status_code == 401
+    assert client.post(url, data={**form, "password": ""}).status_code == 422
 
 
 def test_mvp2_endpoints_are_not_registered(client):

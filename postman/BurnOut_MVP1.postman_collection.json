@@ -88,6 +88,22 @@
           }
         },
         {
+          "name": "Авторизация Swagger UI",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "grant_type", "value": "password" },
+                { "key": "username", "value": "{{admin_login}}" },
+                { "key": "password", "value": "{{admin_password}}" }
+              ]
+            },
+            "url": { "raw": "{{base_url}}/api/v1/users/token", "host": ["{{base_url}}"], "path": ["api", "v1", "users", "token"] }
+          }
+        },
+        {
           "name": "Вход system_admin",
           "request": {
             "method": "POST",

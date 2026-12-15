@@ -1,3 +1,4 @@
+import json
 from datetime import date, datetime
 
 from app.core.enum import RoleCode, SurveyResponseStatus, SurveySource
@@ -205,9 +206,13 @@ def test_work_type_and_journal_contract(client, db_session, test_user, other_use
         entries = [{**entry, "comment": comment}]
         assert client.post(daily, headers=own, json={**body, "entries": entries}).status_code == 422
         assert client.patch(f"{daily}/{log.id}", headers=own, json={"entries": entries}).status_code == 422
-    assert client.post(daily, headers=own, json={
-        **body, "entries": [{**entry, "comment": "Проверка"}],
-    }).status_code == 201
+    created = client.post(daily, headers=own, json={
+        **body, "status": "completed", "entries": [{**entry, "comment": "Проверка"}],
+    })
+    assert created.status_code == 201
+    url = f"{daily}/{created.json()['actual']['id']}"
+    assert client.patch(url, headers=own, json={"entries": []}).status_code == 422
+    assert client.patch(url, headers=own, json={"comment": "Урок"}).status_code == 200
     for key in ("name", "category_group", "complexity_weight", "requires_comment", "is_active"):
         assert client.patch(work_type, headers=auth_headers, json={key: None}).status_code == 422
     archived = client.patch(work_type, headers=auth_headers, json={"is_active": False}).json()
@@ -215,3 +220,66 @@ def test_work_type_and_journal_contract(client, db_session, test_user, other_use
     restored = client.patch(work_type, headers=auth_headers, json={"is_active": True}).json()
     assert restored["archived_at"] is None and restored["is_active"]
     assert client.get(first + "/survey-responses?status=unknown", headers=own).status_code == 422
+
+
+def test_school_code_conflict(client, db_session, test_user, other_user, auth_headers):
+    setup_profiles(db_session, test_user, other_user, client)
+    url = "/api/v1/schools"
+    data = {"name": " Школа ", "external_code": " abc "}
+    result = client.post(url, headers=auth_headers, json=data)
+    assert result.status_code == 201
+    assert result.json()["name"] == "Школа" and result.json()["external_code"] == "abc"
+    assert client.post(url, headers=auth_headers, json=data).status_code == 409
+    assert client.post(url, headers=auth_headers, json={"name": "  "}).status_code == 422
+    assert client.post(url, headers=auth_headers, json={"name": "В"}).status_code == 201
+
+
+def test_empty_school_day(client, db_session, test_user, other_user):
+    _, _, _, teacher, _, own, first = setup_profiles(db_session, test_user, other_user, client)
+    url = f"{first}/workload/daily"
+    data = {"teacher_id": teacher.id, "work_date": "2024-01-08", "day_type": "Учебный день"}
+    result = client.post(url, headers=own, json={**data, "status": "completed", "entries": []})
+    assert result.status_code == 422
+    draft = client.post(url, headers=own, json={**data, "status": "draft"})
+    assert draft.status_code == 201
+    patch = f"{url}/{draft.json()['actual']['id']}"
+    assert client.patch(patch, headers=own, json={"status": "completed"}).status_code == 422
+    weekend = {"status": "completed", "day_type": "Выходной"}
+    assert client.patch(patch, headers=own, json=weekend).status_code == 200
+    assert client.patch(patch, headers=own, json={"day_type": "Учебный день"}).status_code == 422
+
+
+def test_catalog_import_validates_before_writing(client, db_session, test_user, other_user, auth_headers):
+    db, _, _, _, _, _, first = setup_profiles(db_session, test_user, other_user, client)
+    url = f"{first}/surveys"
+
+    def upload(payload, dry_run):
+        return client.post(
+            url + "/templates/import", headers=auth_headers, params={"dry_run": dry_run},
+            files={"file": ("file.json", json.dumps(payload), "application/json")},
+        )
+
+    question = {"id": "q", "type": "integer_scale", "title": "Вопрос"}
+    survey = {"code": "extra", "title": "Анкета", "version": "1", "cadence": "daily",
+              "estimated_minutes": 1, "questions": [question]}
+    for dry_run in (True, False):
+        for payload in (None, [], {}, {"surveys": []}, {"surveys": [survey, survey]}):
+            assert upload(payload, dry_run).status_code == 422
+        for changes in (
+            {"cadence": "other"}, {"title": " "}, {"estimated_minutes": True},
+            {"questions": []}, {"questions": [question, question]},
+            {"questions": [{**question, "step": 0}]},
+            {"questions": [{**question, "type": "single_choice"}]},
+        ):
+            invalid = {**survey, "code": "invalid", **changes}
+            assert upload({"surveys": [survey, invalid]}, dry_run).status_code == 422
+    catalog = {"surveys": [survey]}
+    assert upload(catalog, True).json() == {"valid": True, "templates": 1, "questions": 1}
+    assert db.query(SurveyTemplateModel).count() == 3
+    assert upload(catalog, False).json() == {"created": 1, "templates": 1}
+    for dry_run in (True, False):
+        assert upload({"surveys": [{**survey, "title": "Изменена"}]}, dry_run).status_code == 409
+    assert len(client.get(url, headers=auth_headers).json()) == 4
+    db.query(SurveyTemplateModel).filter_by(code="extra").update({"cadence": "other"})
+    db.commit()
+    assert len(client.get(url, headers=auth_headers).json()) == 3

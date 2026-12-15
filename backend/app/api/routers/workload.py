@@ -22,7 +22,7 @@ from app.core.access import (
     require_current_period,
     get_teacher_id_filter,
 )
-from app.core.enum import AuditAction, AuditEntityType, DailyLogStatus, RoleCode
+from app.core.enum import AuditAction, AuditEntityType, DailyLogStatus, DayType, RoleCode
 from app.db.database import get_db
 from app.models.audit import AuditEventModel
 from app.models.teacher import TeacherModel
@@ -49,7 +49,9 @@ def _require_work_date(day: date):
         raise HTTPException(422, "Нельзя записать нагрузку за будущую дату")
 
 
-def _validate_entries(db, entries, *, replacing=True):
+def _validate_entries(db, entries, *, status, day_type, replacing=True):
+    if status == DailyLogStatus.COMPLETED and day_type == DayType.SCHOOL_DAY and not entries:
+        raise HTTPException(422, "Добавьте хотя бы одну работу или поменяйте вид дня")
     ids = {entry.work_type_id for entry in entries}
     if not ids:
         return
@@ -185,7 +187,7 @@ def create_daily_log(
     ):
         raise HTTPException(status_code=409, detail="Запись за эту дату уже существует")
 
-    _validate_entries(db, data.entries)
+    _validate_entries(db, data.entries, status=data.status, day_type=data.day_type)
 
     log = DailyWorkLogModel(
         teacher_id=teacher.id,
@@ -279,14 +281,17 @@ def patch_actual(
 
     old = {key: str(getattr(log, key)) for key in changes}
 
-    if data.entries is not None:
-        _validate_entries(db, data.entries)
-    elif changes.get("status", log.status) == DailyLogStatus.COMPLETED:
-        _validate_entries(db, log.entries, replacing=False)
+    status = changes.get("status", log.status)
+    completed = status == DailyLogStatus.COMPLETED
+    if data.entries is not None or completed:
+        _validate_entries(
+            db, data.entries if data.entries is not None else log.entries,
+            status=status, day_type=changes.get("day_type", log.day_type),
+            replacing=data.entries is not None,
+        )
 
     # проверяем версию и обновляем журнал до замены его работ
     now = datetime.now(timezone.utc)
-    completed = changes.get("status", log.status) == DailyLogStatus.COMPLETED
     updated = db.query(DailyWorkLogModel).filter(
         DailyWorkLogModel.id == log.id, version == stored_version,
     ).update({

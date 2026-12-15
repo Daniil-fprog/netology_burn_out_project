@@ -119,7 +119,10 @@ function dailyDict(teacher, log, comments = true) {
   return row;
 }
 
-function validateEntries(entries, replacing = true) {
+function validateEntries(entries, status, dayType, replacing = true) {
+  if (status === 'completed' && dayType === 'Учебный день' && !entries.length) {
+    throw new ApiError(422, 'Добавьте хотя бы одну работу или поменяйте вид дня');
+  }
   for (const e of entries) {
     if (!(e.duration_hours > 0)) throw new ApiError(422, 'Длительность работы должна быть больше нуля');
     if (e.duration_hours > 24) throw new ApiError(422, 'Одна работа не может быть дольше 24 часов');
@@ -452,7 +455,12 @@ const routes = [
     handle: ({ user, body }) => {
       requireAdmin(user);
       if (!body?.name?.trim()) throw new ApiError(422, 'Укажите название школы');
-      const s = { id: db.nextId('S'), name: body.name.trim(), external_code: body.external_code || null, created_at: now(), updated_at: now() };
+      const code = body.external_code?.trim() ?? null;
+      if (code === '') throw new ApiError(422, 'Код школы не может быть пустым');
+      if (code && db.schools.some((school) => school.external_code === code)) {
+        throw new ApiError(409, 'Школа с таким кодом уже существует');
+      }
+      const s = { id: db.nextId('S'), name: body.name.trim(), external_code: code, created_at: now(), updated_at: now() };
       db.schools.push(s);
       return clone(s);
     },
@@ -651,7 +659,7 @@ const routes = [
       if (body.teacher_id !== t.id) throw new ApiError(403, 'Можно создавать нагрузку только для себя');
       if (!DAY_TYPES.includes(body.day_type)) throw new ApiError(422, 'Неизвестный вид дня');
       if (db.dailyLogs.some((l) => l.teacher_id === t.id && l.work_date === body.work_date)) throw new ApiError(409, 'Запись за эту дату уже существует');
-      validateEntries(body.entries ?? []);
+      validateEntries(body.entries ?? [], body.status, body.day_type);
       const status = body.status ?? 'not_started';
       const log = {
         id: db.nextId('L'), teacher_id: t.id, work_date: body.work_date, day_type: body.day_type, status,
@@ -676,9 +684,11 @@ const routes = [
         throw new ApiError(422, 'Недопустимое поле журнала');
       }
       if (body.day_type === null || body.status === null) throw new ApiError(422, 'Поле нельзя обнулить');
-      if (!body.entries && (body.status ?? log.status) === 'completed') validateEntries(log.entries, false);
+      const status = body.status ?? log.status;
+      if (body.entries || status === 'completed') {
+        validateEntries(body.entries ?? log.entries, status, body.day_type ?? log.day_type, body.entries != null);
+      }
       if (body.entries) {
-        validateEntries(body.entries);
         log.entries = toEntries(body.entries, user.id);
       }
       for (const k of ['day_type', 'status', 'comment']) if (k in body) log[k] = body[k];
