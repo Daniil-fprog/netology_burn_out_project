@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.schemas import responses as out
 from app.core.access import (
     require_roles,
     require_school_access,
@@ -22,7 +23,7 @@ from app.schemas.organization import SchoolCreate
 router = APIRouter(tags=["Schools"])
 
 
-@router.post("/schools", status_code=201)
+@router.post("/schools", status_code=201, response_model=out.School)
 def create_school(
     data: SchoolCreate,
     db: Session = Depends(get_db),
@@ -54,7 +55,7 @@ def create_school(
     return {"id": school.id, "name": school.name, "external_code": school.external_code}
 
 
-@router.get("/schools")
+@router.get("/schools", response_model=list[out.School])
 def list_schools(
     db: Session = Depends(get_db),
     user: UserModel = Depends(get_current_user),
@@ -77,7 +78,7 @@ def list_schools(
     ]
 
 
-@router.post("/schools/{school_id}/members", status_code=201)
+@router.post("/schools/{school_id}/members", status_code=201, response_model=out.Membership)
 def add_school_member(
     school_id: str,
     data: AccessCreate,

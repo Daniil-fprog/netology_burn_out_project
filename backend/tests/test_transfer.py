@@ -147,6 +147,7 @@ def test_scheduled_restore(client, db_session, test_user, other_user, auth_heade
     assert client.post(url + "/restore", headers=own, json=plan).status_code == 403
     scheduled = client.post(url + "/restore", headers=auth_headers, json=plan).json()
     assert scheduled["restore_on"] == "2026-12-15" and not scheduled["is_active"]
+    assert client.get("/api/v1/users/me", headers=own).json()["schools"][0]["restore_on"] == "2026-12-15"
     assert client.get(first + "/teachers", headers=auth_headers).json()["items"][0]["restore_on"] == "2026-12-15"
     assert client.post(url + "/cancel-restore", headers=own).status_code == 403
     assert client.post(url + "/cancel-restore", headers=auth_headers).status_code == 200
@@ -171,3 +172,46 @@ def test_scheduled_restore(client, db_session, test_user, other_user, auth_heade
     assert log.teacher_id == teacher.id
     assert db.query(AuditEventModel).filter_by(purpose="restore").count() == 1
     assert client.post(url + "/cancel-restore", headers=auth_headers).status_code == 409
+
+
+def test_workload_date_limit(client, db_session, test_user, other_user, monkeypatch):
+    db, _, _, teacher, log, own, first = setup_profiles(db_session, test_user, other_user, client)
+    today = date(2024, 1, 4)
+    monkeypatch.setattr("app.api.routers.workload.current_local_date", lambda: today)
+    url = f"{first}/workload/daily"
+    body = {"teacher_id": teacher.id, "day_type": "Учебный день", "work_date": "2024-01-06"}
+    for status in ("draft", "completed", "not_started"):
+        result = client.post(url, headers=own, json={**body, "status": status})
+        assert result.status_code == 422 and "будущую дату" in result.json()["detail"]
+    assert client.patch(f"{url}/{log.id}", headers=own, json={"comment": "x"}).status_code == 422
+    assert db.query(DailyWorkLogModel).count() == 1 and log.comment is None
+    today = date(2024, 1, 6)
+    assert client.post(url, headers=own, json=body).status_code == 201
+    assert client.patch(f"{url}/{log.id}", headers=own, json={"comment": "x"}).status_code == 200
+    for changes in ({"work_date": "2024-01-07"}, {"status": None}, {"day_type": None}):
+        assert client.patch(f"{url}/{log.id}", headers=own, json=changes).status_code == 422
+
+
+def test_work_type_and_journal_contract(client, db_session, test_user, other_user, auth_headers):
+    db, _, _, teacher, log, own, first = setup_profiles(db_session, test_user, other_user, client)
+    directory = "/api/v1/work-types"
+    data = {"name": "Другое", "code": "test", "category_group": "Прочее", "requires_comment": True}
+    wid = client.post(directory, headers=auth_headers, json=data).json()["id"]
+    work_type = f"{directory}/{wid}"
+    daily = f"{first}/workload/daily"
+    entry = {"duration_hours": 1, "location": "school", "work_type_id": wid}
+    body = {"teacher_id": teacher.id, "day_type": "Учебный день", "work_date": "2024-01-06"}
+    for comment in (None, "", "  "):
+        entries = [{**entry, "comment": comment}]
+        assert client.post(daily, headers=own, json={**body, "entries": entries}).status_code == 422
+        assert client.patch(f"{daily}/{log.id}", headers=own, json={"entries": entries}).status_code == 422
+    assert client.post(daily, headers=own, json={
+        **body, "entries": [{**entry, "comment": "Проверка"}],
+    }).status_code == 201
+    for key in ("name", "category_group", "complexity_weight", "requires_comment", "is_active"):
+        assert client.patch(work_type, headers=auth_headers, json={key: None}).status_code == 422
+    archived = client.patch(work_type, headers=auth_headers, json={"is_active": False}).json()
+    assert archived["archived_at"] and not archived["is_active"]
+    restored = client.patch(work_type, headers=auth_headers, json={"is_active": True}).json()
+    assert restored["archived_at"] is None and restored["is_active"]
+    assert client.get(first + "/survey-responses?status=unknown", headers=own).status_code == 422

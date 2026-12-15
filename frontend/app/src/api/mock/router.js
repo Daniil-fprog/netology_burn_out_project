@@ -119,7 +119,7 @@ function dailyDict(teacher, log, comments = true) {
   return row;
 }
 
-function validateEntries(entries) {
+function validateEntries(entries, replacing = true) {
   for (const e of entries) {
     if (!(e.duration_hours > 0)) throw new ApiError(422, 'Длительность работы должна быть больше нуля');
     if (e.duration_hours > 24) throw new ApiError(422, 'Одна работа не может быть дольше 24 часов');
@@ -128,7 +128,8 @@ function validateEntries(entries) {
   if (entries.reduce((s, e) => s + e.duration_hours, 0) > 24) throw new ApiError(422, 'Сумма работ за день не может быть больше 24 часов');
   for (const e of entries) {
     const w = wtById(e.work_type_id);
-    if (!w || !w.is_active) throw new ApiError(422, 'Неизвестный или архивный тип работы');
+    if (!w || (replacing && !w.is_active)) throw new ApiError(422, 'Неизвестный или архивный тип работы');
+    if (w.requires_comment && !e.comment?.trim()) throw new ApiError(422, 'Добавьте обязательный комментарий к работе');
   }
 }
 
@@ -378,7 +379,7 @@ const routes = [
           return { id, name, external_code, teacher_id: teacher?.is_active || teacher?.ended_on ? teacher.id : null,
             archived: Boolean(teacher?.ended_on), restore_on: teacher?.restore_on ?? null, started_on: teacher?.started_on ?? null };
         });
-      return clone({ ...out, schools, roles: rolesOf(user) });
+      return clone({ ...out, schools, time_zone: 'Europe/Moscow', roles: rolesOf(user) });
     },
   },
   {
@@ -577,9 +578,13 @@ const routes = [
       requireAdmin(user);
       const w = wtById(params.id);
       if (!w) throw new ApiError(404, 'Вид работы не найден');
+      if (['name', 'category_group', 'complexity_weight', 'requires_comment', 'is_active'].some((key) => body[key] === null)) {
+        throw new ApiError(422, 'Поле нельзя обнулить');
+      }
       Object.assign(w, body, { updated_at: now() });
       if (body.complexity_weight != null) w.complexity_weight = Number(body.complexity_weight).toFixed(4);
       if (body.is_active) w.archived_at = null;
+      if (body.is_active === false) w.archived_at ??= now();
       return clone(w);
     },
   },
@@ -589,7 +594,7 @@ const routes = [
       requireAdmin(user);
       const w = wtById(params.id);
       if (!w) throw new ApiError(404, 'Вид работы не найден');
-      Object.assign(w, { is_active: false, archived_at: now(), updated_at: now() });
+      Object.assign(w, { is_active: false, archived_at: w.archived_at ?? now(), updated_at: now() });
       return clone(w);
     },
   },
@@ -641,6 +646,7 @@ const routes = [
     handle: ({ user, params, body }) => {
       requireSchool(user, params.schoolId, ['teacher']);
       const t = requireOwnTeacher(user, params.schoolId);
+      if (body.work_date > surveyDay().format('YYYY-MM-DD')) throw new ApiError(422, 'Нельзя записать нагрузку за будущую дату');
       if (body.work_date < t.started_on) throw new ApiError(403, 'Дата предшествует переводу');
       if (body.teacher_id !== t.id) throw new ApiError(403, 'Можно создавать нагрузку только для себя');
       if (!DAY_TYPES.includes(body.day_type)) throw new ApiError(422, 'Неизвестный вид дня');
@@ -663,8 +669,14 @@ const routes = [
       const t = requireOwnTeacher(user, params.schoolId);
       const log = db.dailyLogs.find((l) => l.id === params.recordId);
       if (!log || log.teacher_id !== t.id) throw new ApiError(404, 'Запись не найдена');
+      if (log.work_date > surveyDay().format('YYYY-MM-DD')) throw new ApiError(422, 'Нельзя записать нагрузку за будущую дату');
       if (log.work_date < t.started_on) throw new ApiError(403, 'Дата предшествует переводу');
       if (ifMatch != null && ifMatch !== log.updated_at) throw new ApiError(409, 'Запись изменилась');
+      if (Object.keys(body).some((key) => !['day_type', 'status', 'comment', 'entries'].includes(key))) {
+        throw new ApiError(422, 'Недопустимое поле журнала');
+      }
+      if (body.day_type === null || body.status === null) throw new ApiError(422, 'Поле нельзя обнулить');
+      if (!body.entries && (body.status ?? log.status) === 'completed') validateEntries(log.entries, false);
       if (body.entries) {
         validateEntries(body.entries);
         log.entries = toEntries(body.entries, user.id);
@@ -749,6 +761,7 @@ const routes = [
       checkRange(query);
       const own = teacherIdFilter(user, params.schoolId);
       const teacherId = own ?? query.teacher_id;
+      if (query.status && !['approved', 'draft', 'deactivated', 'withdrawn'].includes(query.status)) throw new ApiError(422, 'Неизвестный статус');
       const rows = db.responses
         .filter((r) => r.school_id === params.schoolId && (!teacherId || r.teacher_id === teacherId))
         .filter((r) => (!query.survey_code || r.survey_code === query.survey_code) && (!query.status || r.status === query.status))

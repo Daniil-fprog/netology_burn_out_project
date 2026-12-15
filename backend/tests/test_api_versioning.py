@@ -92,3 +92,16 @@ def test_analytics_endpoints_are_owned_by_workload_analytic_router(client):
     assert expected.isdisjoint(survey_paths)
     for path in expected:
         assert f"/api/v1{path}" in paths
+
+
+def test_success_response_contracts(client):
+    paths = client.get("/openapi.json").json()["paths"]
+    for path, methods in paths.items():
+        for method, operation in methods.items():
+            for code, response in operation["responses"].items():
+                if code.startswith("2") and code != "204":
+                    assert response["content"]["application/json"]["schema"], (method, path)
+    export = paths["/api/v1/schools/{school_id}/surveys/exports"]["get"]
+    assert set(export["responses"]["200"]["content"]) == {
+        "application/json", "text/csv", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    }

@@ -3,7 +3,8 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic.json_schema import SkipJsonSchema
+from pydantic import BaseModel, field_validator, ConfigDict, Field, model_validator
 
 from app.core.enum import DailyLogStatus, DayType, WorkLocation
 from app.schemas.common import ORMModel
@@ -38,10 +39,19 @@ class ActualWorkEntryOut(ORMModel):
 
 
 class ActualPatch(BaseModel):
-    day_type: DayType | None = None
-    status: DailyLogStatus | None = None
+    model_config = ConfigDict(extra="forbid")
+
+    day_type: DayType | SkipJsonSchema[None] = None
+    status: DailyLogStatus | SkipJsonSchema[None] = None
     comment: str | None = Field(default=None, max_length=3000)
     entries: list[ActualWorkEntryCreate] | None = None
+
+    @field_validator("day_type", "status", mode="before")
+    @classmethod
+    def reject_explicit_null(cls, value):
+        if value is None:
+            raise ValueError("Поле нельзя обнулить")
+        return value
 
     @model_validator(mode="after")
     def total_does_not_exceed_day(self):

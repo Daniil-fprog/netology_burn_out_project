@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session, selectinload
 
+from app.schemas import responses as out
 from app.core.config import APP_TIMEZONE
 from app.core.enum import (
     AuditAction,
@@ -69,7 +70,7 @@ from app.utils.pagination import paginate
 router = APIRouter(tags=["Teacher surveys"])
 
 
-@router.get("/schools/{school_id}/surveys")
+@router.get("/schools/{school_id}/surveys", response_model=list[out.SurveyInfo], response_model_exclude_unset=True)
 def list_surveys(
     school_id: str,
     catalog: bool = False,
@@ -110,7 +111,7 @@ def list_surveys(
     ]
 
 
-@router.get("/schools/{school_id}/surveys/{code}")
+@router.get("/schools/{school_id}/surveys/{code}", response_model=out.Template, response_model_exclude_unset=True)
 def survey(
     school_id: str,
     code: str,
@@ -123,7 +124,7 @@ def survey(
     return get_template(db, code).definition_jsonb
 
 
-@router.get("/schools/{school_id}/surveys/{code}/versions/{version}")
+@router.get("/schools/{school_id}/surveys/{code}/versions/{version}", response_model=out.Template, response_model_exclude_unset=True)
 def survey_version(
     school_id: str,
     code: str,
@@ -143,7 +144,7 @@ def survey_version(
     ).definition_jsonb
 
 
-@router.post("/schools/{school_id}/surveys/templates/import")
+@router.post("/schools/{school_id}/surveys/templates/import", response_model=out.ImportResult, response_model_exclude_unset=True)
 async def import_templates(
     school_id: str,
     file: UploadFile = File(...),
@@ -168,7 +169,7 @@ async def import_templates(
     return seed_surveys(db, catalog)
 
 
-@router.post("/schools/{school_id}/survey-responses", status_code=201)
+@router.post("/schools/{school_id}/survey-responses", status_code=201, response_model=out.SavedResponse)
 def create_response(
     school_id: str,
     data: SurveyResponseRequest,
@@ -251,7 +252,7 @@ def create_response(
     db.refresh(item)
     return {**response_dict(item, True), "answers_saved": len(values)}
 
-@router.post("/schools/{school_id}/survey-responses/{response_id}/approve")
+@router.post("/schools/{school_id}/survey-responses/{response_id}/approve", response_model=out.Response)
 def approve_response(
     school_id: str,
     response_id: str,
@@ -308,7 +309,7 @@ def approve_response(
     return response_dict(item, own_teacher is not None and own_teacher.id == item.teacher_id)
 
 
-@router.post("/schools/{school_id}/survey-responses/{response_id}/corrections")
+@router.post("/schools/{school_id}/survey-responses/{response_id}/corrections", response_model=out.Response)
 def correct_response(
     school_id: str,
     response_id: str,
@@ -376,12 +377,12 @@ def correct_response(
     return response_dict(item, True)
 
 
-@router.get("/schools/{school_id}/survey-responses")
+@router.get("/schools/{school_id}/survey-responses", response_model=out.Page[out.Response])
 def responses(
     school_id: str,
     teacher_id: str | None = None,
     survey_code: str | None = None,
-    status: str | None = None,
+    status: SurveyResponseStatus | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
     page: int = Query(1, ge=1),
@@ -416,7 +417,7 @@ def responses(
     )
 
 
-@router.get("/schools/{school_id}/survey-responses/{response_id}")
+@router.get("/schools/{school_id}/survey-responses/{response_id}", response_model=out.Response)
 def response(
     school_id: str,
     response_id: str,
@@ -434,7 +435,7 @@ def response(
     )
 
 
-@router.get("/schools/{school_id}/surveys/exports")
+@router.get("/schools/{school_id}/surveys/exports", responses=out.EXPORT_RESPONSES)
 def export_surveys(
     school_id: str,
     format: str = Query("xlsx", pattern="^(xlsx|csv|json)$"),
@@ -604,13 +605,13 @@ def _withdraw(db, user, school_id, response_id, *, revoke):
     return response_dict(item, True)
 
 
-@router.post("/schools/{school_id}/survey-responses/{response_id}/withdraw")
+@router.post("/schools/{school_id}/survey-responses/{response_id}/withdraw", response_model=out.Response)
 def withdraw_response(school_id: str, response_id: str, db: Session = Depends(get_db),
                       user: UserModel = Depends(get_current_user)):
     return _withdraw(db, user, school_id, response_id, revoke=False)
 
 
-@router.post("/schools/{school_id}/survey-responses/{response_id}/revoke-consent")
+@router.post("/schools/{school_id}/survey-responses/{response_id}/revoke-consent", response_model=out.Response)
 def revoke_consent(school_id: str, response_id: str, db: Session = Depends(get_db),
                    user: UserModel = Depends(get_current_user)):
     return _withdraw(db, user, school_id, response_id, revoke=True)

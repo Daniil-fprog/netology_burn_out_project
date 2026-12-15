@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session, selectinload
 
+from app.schemas import responses as out
 from app.core.access import (
     SURVEY_ROLES,
     find_user_teacher_in_school,
@@ -65,7 +66,7 @@ def expected_for_periods(teacher, start, end):
     return result
 
 
-@router.get("/schools/{school_id}/survey-analytics/completion")
+@router.get("/schools/{school_id}/survey-analytics/completion", response_model=out.Completion)
 def completion(
     school_id: str,
     date_from: date,
@@ -118,7 +119,7 @@ def completion(
     return {"date_from": date_from, "date_to": date_to, "items": items}
 
 
-@router.get("/schools/{school_id}/teachers/{teacher_id}/workload-and-wellbeing")
+@router.get("/schools/{school_id}/teachers/{teacher_id}/workload-and-wellbeing", response_model=list[out.WellbeingDay])
 def workload_and_wellbeing(
     school_id: str,
     teacher_id: str,

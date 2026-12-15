@@ -22,6 +22,7 @@
         "type": "text/javascript",
         "exec": [
           "const expectedErrors = {",
+          "    'Нагрузка за будущую дату — 422': 422,",
           "    'Запрет исправления подтверждённого опроса — 409': 409,",
           "    'Запрет исправления деактивированного опроса — 409': 409,",
           "    'Обратный период нагрузки — 422': 422,",
@@ -35,7 +36,7 @@
           "    if (expectedError) {",
           "        pm.expect(pm.response.code).to.eql(expectedError);",
           "    } else {",
-          "        pm.expect(pm.response.code).to.be.oneOf([200, 201, 202]);",
+          "        pm.expect(pm.response.code).to.be.oneOf([200, 201, 202, 204]);",
           "    }",
           "});"
         ]
@@ -43,6 +44,9 @@
     }
   ],
   "variable": [
+    { "key": "target_school_id", "value": "", "type": "string" },
+    { "key": "restore_date", "value": "", "type": "string" },
+    { "key": "manual_action", "value": "", "type": "string" },
     { "key": "base_url", "value": "http://127.0.0.1:8000", "type": "string" },
     { "key": "admin_login", "value": "daniil", "type": "string" },
     { "key": "admin_password", "value": "admin123", "type": "string" },
@@ -603,7 +607,7 @@
               "options": { "raw": { "language": "json" } }
             },
             "url": { "raw": "{{base_url}}/api/v1/schools/{{school_id}}/survey-responses/{{survey_response_id}}/approve", "host": ["{{base_url}}"], "path": ["api", "v1", "schools", "{{school_id}}", "survey-responses", "{{survey_response_id}}", "approve"] },
-            "description": "Владелец-преподаватель меняет статус созданного черновика на approved. Маршрут не проверяет ответы или согласие."
+            "description": "Владелец-преподаватель меняет статус созданного черновика на approved. Сервер проверяет согласие, статус черновика и доступность анкеты на текущую дату."
           }
         },
         {
@@ -962,6 +966,450 @@
               ]
             }
           }]
+        }
+      ]
+    },
+    {
+      "name": "09 — Проверки контрактов и отдельные операции",
+      "item": [
+        {
+          "name": "Роли пользователя",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/users/{{teacher_user_id}}/roles",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "{{teacher_user_id}}",
+                "roles"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Школы пользователя",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/users/{{teacher_user_id}}/schools",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "{{teacher_user_id}}",
+                "schools"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Действующие коллеги",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/schools/{{school_id}}/colleagues",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "schools",
+                "{{school_id}}",
+                "colleagues"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{teacher_access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Нагрузка за будущую дату — 422",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/api/v1/schools/{{school_id}}/workload/daily",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "schools",
+                "{{school_id}}",
+                "workload",
+                "daily"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{teacher_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"teacher_id\": \"{{teacher_id}}\",\n  \"work_date\": \"2099-12-31\",\n  \"day_type\": \"Учебный день\",\n  \"status\": \"draft\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Отозвать собственную анкету",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/api/v1/schools/{{school_id}}/survey-responses/{{survey_response_id}}/withdraw",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "schools",
+                "{{school_id}}",
+                "survey-responses",
+                "{{survey_response_id}}",
+                "withdraw"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{teacher_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "Для отдельного запуска укажите manual_action = withdraw. После проверки очистите переменную."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.variables.get('manual_action') !== 'withdraw') pm.execution.skipRequest();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Отозвать согласие на обработку анкеты",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/api/v1/schools/{{school_id}}/survey-responses/{{survey_response_id}}/revoke-consent",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "schools",
+                "{{school_id}}",
+                "survey-responses",
+                "{{survey_response_id}}",
+                "revoke-consent"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{teacher_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "Для отдельного запуска укажите manual_action = revoke-consent. После проверки очистите переменную."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.variables.get('manual_action') !== 'revoke-consent') pm.execution.skipRequest();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Архивировать профиль",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/api/v1/schools/{{school_id}}/teachers/{{teacher_id}}/archive",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "schools",
+                "{{school_id}}",
+                "teachers",
+                "{{teacher_id}}",
+                "archive"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"ended_on\": \"{{test_date}}\",\n  \"archive_reason\": \"Другое\",\n  \"revoke_access\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Для отдельного запуска укажите manual_action = archive. После проверки очистите переменную."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.variables.get('manual_action') !== 'archive') pm.execution.skipRequest();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Восстановить профиль или изменить дату",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/api/v1/schools/{{school_id}}/teachers/{{teacher_id}}/restore",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "schools",
+                "{{school_id}}",
+                "teachers",
+                "{{teacher_id}}",
+                "restore"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"started_on\": \"{{restore_date}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Для отдельного запуска укажите manual_action = restore. После проверки очистите переменную."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.variables.get('manual_action') !== 'restore') pm.execution.skipRequest();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Отменить запланированное восстановление",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/api/v1/schools/{{school_id}}/teachers/{{teacher_id}}/cancel-restore",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "schools",
+                "{{school_id}}",
+                "teachers",
+                "{{teacher_id}}",
+                "cancel-restore"
+              ]
+            },
+            "description": "Для отдельного запуска укажите manual_action = cancel-restore. После проверки очистите переменную."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.variables.get('manual_action') !== 'cancel-restore') pm.execution.skipRequest();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Перевести педагога",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/api/v1/schools/{{school_id}}/teachers/{{teacher_id}}/transfer",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "schools",
+                "{{school_id}}",
+                "teachers",
+                "{{teacher_id}}",
+                "transfer"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"school_id\": \"{{target_school_id}}\",\n  \"external_id\": \"postman-{{$timestamp}}\",\n  \"subject\": \"Математика\",\n  \"transfer_date\": \"{{test_date}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Для отдельного запуска укажите manual_action = transfer. После проверки очистите переменную."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.variables.get('manual_action') !== 'transfer') pm.execution.skipRequest();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Снять роль преподавателя",
+          "request": {
+            "method": "DELETE",
+            "url": {
+              "raw": "{{base_url}}/api/v1/users/{{teacher_user_id}}/roles/teacher",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "{{teacher_user_id}}",
+                "roles",
+                "teacher"
+              ]
+            },
+            "description": "Для отдельного запуска укажите manual_action = remove-role. После проверки очистите переменную."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.variables.get('manual_action') !== 'remove-role') pm.execution.skipRequest();"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Отозвать доступ к школе",
+          "request": {
+            "method": "DELETE",
+            "url": {
+              "raw": "{{base_url}}/api/v1/schools/{{school_id}}/members/{{teacher_user_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "schools",
+                "{{school_id}}",
+                "members",
+                "{{teacher_user_id}}"
+              ]
+            },
+            "description": "Для отдельного запуска укажите manual_action = remove-access. После проверки очистите переменную."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.variables.get('manual_action') !== 'remove-access') pm.execution.skipRequest();"
+                ]
+              }
+            }
+          ]
         }
       ]
     }
