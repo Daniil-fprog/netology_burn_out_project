@@ -11,6 +11,7 @@ from sqlalchemy import String, case, cast, extract, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
+from app.schemas import responses as out
 from app.core.config import EXCLUDED_DAY_TYPES, HOURS_PER_DAY, WORKDAYS
 from app.core.security import get_current_user
 from app.core.access import (
@@ -21,7 +22,7 @@ from app.core.access import (
     require_current_period,
     get_teacher_id_filter,
 )
-from app.core.enum import AuditAction, AuditEntityType, DailyLogStatus, RoleCode
+from app.core.enum import AuditAction, AuditEntityType, DailyLogStatus, DayType, RoleCode
 from app.db.database import get_db
 from app.models.audit import AuditEventModel
 from app.models.teacher import TeacherModel
@@ -32,6 +33,7 @@ from app.models.workload import (
     DailyWorkLogModel,
 )
 from app.schemas.workload import ActualPatch, DailyWorkLogCreate
+from app.services.survey_service import current_local_date
 from app.services.workload_service import daily_dict, total as entry_total
 from app.services.workload_analytic_service import (
     comparison_dict, reference_hours,
@@ -42,7 +44,27 @@ from app.utils.pagination import paginate
 router = APIRouter(tags=["Teacher workload"])
 
 
-@router.get("/schools/{school_id}/workload/daily")
+def _require_work_date(day: date):
+    if day > current_local_date():
+        raise HTTPException(422, "Нельзя записать нагрузку за будущую дату")
+
+
+def _validate_entries(db, entries, *, status, day_type, replacing=True):
+    if status == DailyLogStatus.COMPLETED and day_type == DayType.SCHOOL_DAY and not entries:
+        raise HTTPException(422, "Добавьте хотя бы одну работу или поменяйте вид дня")
+    ids = {entry.work_type_id for entry in entries}
+    if not ids:
+        return
+    types = {w.id: w for w in db.query(WorkTypeModel).filter(WorkTypeModel.id.in_(ids))}
+    for entry in entries:
+        work_type = types.get(entry.work_type_id)
+        if not work_type or (replacing and not work_type.is_active):
+            raise HTTPException(422, "Неизвестный или архивный тип работы")
+        if work_type.requires_comment and not (entry.comment or "").strip():
+            raise HTTPException(422, f"Добавьте комментарий к работе «{work_type.name}»")
+
+
+@router.get("/schools/{school_id}/workload/daily", response_model=out.JournalPage, response_model_exclude_unset=True)
 def daily(
     school_id: str,
     teacher_id: str | None = None,
@@ -139,7 +161,7 @@ def daily(
     }
 
 
-@router.post("/schools/{school_id}/workload/daily", status_code=201)
+@router.post("/schools/{school_id}/workload/daily", status_code=201, response_model=out.Journal)
 def create_daily_log(
     school_id: str,
     data: DailyWorkLogCreate,
@@ -151,6 +173,7 @@ def create_daily_log(
     require_school_access(db, user.id, school_id, {RoleCode.TEACHER})
     teacher = require_own_teacher(db, user.id, school_id)
 
+    _require_work_date(data.work_date)
     require_current_period(teacher, data.work_date)
     if data.teacher_id != teacher.id:
         raise HTTPException(
@@ -164,20 +187,7 @@ def create_daily_log(
     ):
         raise HTTPException(status_code=409, detail="Запись за эту дату уже существует")
 
-    work_type_ids = {entry.work_type_id for entry in data.entries}
-
-    valid_ids = {
-        item.id
-        for item in db.query(WorkTypeModel).filter(
-            WorkTypeModel.id.in_(work_type_ids or [""]),
-            WorkTypeModel.is_active.is_(True),
-        )
-    }
-
-    if work_type_ids != valid_ids:
-        raise HTTPException(
-            status_code=422, detail="Неизвестный или архивный тип работы"
-        )
+    _validate_entries(db, data.entries, status=data.status, day_type=data.day_type)
 
     log = DailyWorkLogModel(
         teacher_id=teacher.id,
@@ -231,7 +241,7 @@ def create_daily_log(
     return daily_dict(teacher, log)
 
 
-@router.patch("/schools/{school_id}/workload/daily/{record_id}")
+@router.patch("/schools/{school_id}/workload/daily/{record_id}", response_model=out.Journal)
 def patch_actual(
     school_id: str,
     record_id: str,
@@ -262,6 +272,7 @@ def patch_actual(
         raise HTTPException(status_code=404, detail="Запись не найдена")
 
     log, stored_version = record
+    _require_work_date(log.work_date)
     require_current_period(own_teacher, log.work_date)
     if if_match is not None and if_match.strip('"') != str(log.updated_at.timestamp()):
         raise HTTPException(status_code=409, detail="Запись изменилась")
@@ -270,25 +281,17 @@ def patch_actual(
 
     old = {key: str(getattr(log, key)) for key in changes}
 
-    if data.entries is not None:
-        work_type_ids = {entry.work_type_id for entry in data.entries}
-
-        valid_ids = {
-            item.id
-            for item in db.query(WorkTypeModel).filter(
-                WorkTypeModel.id.in_(work_type_ids or [""]),
-                WorkTypeModel.is_active.is_(True),
-            )
-        }
-
-        if work_type_ids != valid_ids:
-            raise HTTPException(
-                status_code=422, detail="Неизвестный или архивный тип работы"
-            )
+    status = changes.get("status", log.status)
+    completed = status == DailyLogStatus.COMPLETED
+    if data.entries is not None or completed:
+        _validate_entries(
+            db, data.entries if data.entries is not None else log.entries,
+            status=status, day_type=changes.get("day_type", log.day_type),
+            replacing=data.entries is not None,
+        )
 
     # проверяем версию и обновляем журнал до замены его работ
     now = datetime.now(timezone.utc)
-    completed = changes.get("status", log.status) == DailyLogStatus.COMPLETED
     updated = db.query(DailyWorkLogModel).filter(
         DailyWorkLogModel.id == log.id, version == stored_version,
     ).update({

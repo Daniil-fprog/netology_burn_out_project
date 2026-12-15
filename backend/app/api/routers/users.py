@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.core.config import APP_TIMEZONE
 from app.core.security import get_current_user
 from app.core.access import assign_role, require_roles, user_role_codes
 from app.schemas.access import RoleGrant
@@ -50,6 +51,7 @@ def get_me(
 
     return {
         **UserOut.model_validate(current_user, from_attributes=True).model_dump(),
+        "time_zone": APP_TIMEZONE,
         "roles": sorted(roles),
         "schools": [
             {

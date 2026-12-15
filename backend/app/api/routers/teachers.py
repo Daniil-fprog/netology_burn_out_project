@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from app.schemas import responses as out
 from app.core.access import (
     TEACHER_DIRECTORY_ROLES, user_role_codes,
     get_teacher_id_filter,
@@ -23,7 +24,7 @@ from app.utils.pagination import paginate
 router = APIRouter(tags=["Teachers"])
 
 
-@router.post("/schools/{school_id}/teachers", status_code=201)
+@router.post("/schools/{school_id}/teachers", status_code=201, response_model=out.Teacher)
 def create_teacher(
     school_id: str,
     data: TeacherCreate,
@@ -89,7 +90,7 @@ def create_teacher(
     }
 
 
-@router.post("/schools/{school_id}/teachers/{teacher_id}/transfer")
+@router.post("/schools/{school_id}/teachers/{teacher_id}/transfer", response_model=out.Transfer)
 def transfer(
     school_id: str,
     teacher_id: str,
@@ -104,7 +105,7 @@ def transfer(
     return transfer_teacher(db, school_id, teacher_id, data, user.id)
 
 
-@router.get("/schools/{school_id}/colleagues")
+@router.get("/schools/{school_id}/colleagues", response_model=out.Page[out.Colleague])
 def list_colleagues(
     school_id: str,
     page_no: int = Query(1, alias="page", ge=1),
@@ -130,7 +131,7 @@ def list_colleagues(
     )
 
 
-@router.get("/schools/{school_id}/teachers")
+@router.get("/schools/{school_id}/teachers", response_model=out.Page[out.TeacherDetails], response_model_exclude_unset=True)
 def list_teachers(
     school_id: str,
     subject: str | None = None,
@@ -176,21 +177,21 @@ def list_teachers(
     return paginate(query.order_by(TeacherModel.external_id), page_no, page_size, serialize)
 
 
-@router.post("/schools/{school_id}/teachers/{teacher_id}/archive")
+@router.post("/schools/{school_id}/teachers/{teacher_id}/archive", response_model=out.PeriodChange)
 def archive(school_id: str, teacher_id: str, data: TeacherArchive,
             db: Session = Depends(get_db), user: UserModel = Depends(get_current_user)):
     require_school_access(db, user.id, school_id, {RoleCode.SYSTEM_ADMIN})
     return change_period(db, school_id, teacher_id, data, user.id)
 
 
-@router.post("/schools/{school_id}/teachers/{teacher_id}/restore")
+@router.post("/schools/{school_id}/teachers/{teacher_id}/restore", response_model=out.PeriodChange)
 def restore(school_id: str, teacher_id: str, data: TeacherRestore,
             db: Session = Depends(get_db), user: UserModel = Depends(get_current_user)):
     require_school_access(db, user.id, school_id, {RoleCode.SYSTEM_ADMIN})
     return change_period(db, school_id, teacher_id, data, user.id)
 
 
-@router.post("/schools/{school_id}/teachers/{teacher_id}/cancel-restore")
+@router.post("/schools/{school_id}/teachers/{teacher_id}/cancel-restore", response_model=out.PeriodChange)
 def cancel_restore(school_id: str, teacher_id: str,
                    db: Session = Depends(get_db), user: UserModel = Depends(get_current_user)):
     require_school_access(db, user.id, school_id, {RoleCode.SYSTEM_ADMIN})

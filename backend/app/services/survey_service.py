@@ -7,6 +7,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from app.core.enum import (
@@ -15,6 +16,7 @@ from app.core.enum import (
     SurveyTemplateStatus,
 )
 from app.core.config import APP_TIMEZONE, SURVEY_WEEKDAY
+from app.schemas.survey_catalog import SurveyCatalog
 from app.models import (
     SurveyQuestionModel,
     SurveyResponseModel,
@@ -37,27 +39,26 @@ def canonical_hash(value: dict) -> str:
     ).hexdigest()
 
 
-def seed_surveys(db: Session, catalog: dict | None = None) -> dict:
+def seed_surveys(
+    db: Session, catalog: dict | None = None, *, dry_run: bool = False
+) -> dict:
     """Загружает новые версии шаблонов опросов без изменения опубликованных версий."""
 
     if catalog is None:
         catalog = json.loads(CATALOG_FILE.read_text(encoding="utf-8"))
 
-    created = 0
-    for definition in catalog.get("surveys", []):
-        code, version = definition.get("code"), definition.get("version")
-        estimated_minutes = definition.get("estimated_minutes")
+    try:
+        SurveyCatalog.model_validate(catalog)
+    except ValidationError as exc:
+        error = exc.errors(include_input=False, include_url=False)[0]
+        path = ".".join(map(str, error["loc"])) or "surveys"
+        raise HTTPException(422, f"Неверный каталог опросов ({path}): {error['msg']}") from exc
 
-        if (
-            not code
-            or not version
-            or not isinstance(definition.get("questions"), list)
-            or isinstance(estimated_minutes, bool)
-            or not isinstance(estimated_minutes, int)
-            or estimated_minutes <= 0
-        ):
-            raise HTTPException(status_code=422, detail="Неверный каталог опросов")
-
+    # Хеш учитывает исходный JSON со всеми дополнительными настройками.
+    definitions = catalog["surveys"]
+    pending = []
+    for definition in definitions:
+        code, version = definition["code"], definition["version"]
         digest = canonical_hash(definition)
         existing = (
             db.query(SurveyTemplateModel).filter_by(code=code, version=version).first()
@@ -71,6 +72,17 @@ def seed_surveys(db: Session, catalog: dict | None = None) -> dict:
                 )
             continue
 
+        pending.append((definition, digest))
+
+    if dry_run:
+        return {
+            "valid": True,
+            "templates": len(definitions),
+            "questions": sum(len(item["questions"]) for item in definitions),
+        }
+
+    for definition, digest in pending:
+        code, version = definition["code"], definition["version"]
         db.query(SurveyTemplateModel).filter_by(code=code, is_current=True).update(
             {"is_current": None}
         )
@@ -81,7 +93,7 @@ def seed_surveys(db: Session, catalog: dict | None = None) -> dict:
             title=definition["title"],
             cadence=definition["cadence"],
             locale=definition.get("locale", "ru-RU"),
-            estimated_minutes=estimated_minutes,
+            estimated_minutes=definition["estimated_minutes"],
             definition_jsonb=definition,
             content_hash=digest,
             status=SurveyTemplateStatus.PUBLISHED,
@@ -111,11 +123,8 @@ def seed_surveys(db: Session, catalog: dict | None = None) -> dict:
                 )
             )
 
-        created += 1
-
     db.commit()
-
-    return {"created": created, "templates": len(catalog.get("surveys", []))}
+    return {"created": len(pending), "templates": len(definitions)}
 
 
 def get_template(

@@ -51,6 +51,9 @@ def update_work_type(db: Session, work_type_id: str, data: WorkTypeUpdate, actor
     if changes.get("is_active") is True and item.archived_at is not None:
         changes["archived_at"] = None
         after["archived_at"] = None
+    elif changes.get("is_active") is False and item.archived_at is None:
+        changes["archived_at"] = utcnow()
+        after["archived_at"] = changes["archived_at"].isoformat()
     before = {field: str(getattr(item, field)) for field in changes}
     
     for field, value in changes.items():
@@ -70,7 +73,7 @@ def archive_work_type(db: Session, work_type_id: str, actor_id: int) -> WorkType
     if item is None:
         raise HTTPException(status_code=404, detail="Тип работы не найден")
     item.is_active = False
-    item.archived_at = utcnow()
+    item.archived_at = item.archived_at or utcnow()
     db.add(AuditEventModel(actor_id=actor_id, action=AuditAction.ARCHIVE, entity_type=AuditEntityType.WORK_TYPE, entity_id=item.id, changes={"is_active": False}))
     db.commit()
     db.refresh(item)

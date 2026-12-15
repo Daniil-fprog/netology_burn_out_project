@@ -1,8 +1,10 @@
 """School directory and membership administration endpoints."""
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.schemas import responses as out
 from app.core.access import (
     require_roles,
     require_school_access,
@@ -22,7 +24,10 @@ from app.schemas.organization import SchoolCreate
 router = APIRouter(tags=["Schools"])
 
 
-@router.post("/schools", status_code=201)
+@router.post(
+    "/schools", status_code=201, response_model=out.School,
+    responses={409: {"description": "Школа с таким кодом уже существует"}},
+)
 def create_school(
     data: SchoolCreate,
     db: Session = Depends(get_db),
@@ -32,10 +37,18 @@ def create_school(
 
     require_roles(db, user.id, {RoleCode.SYSTEM_ADMIN})
 
-    school = SchoolModel(name=data.name.strip(), external_code=data.external_code)
+    school = SchoolModel(name=data.name, external_code=data.external_code)
 
     db.add(school)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        if data.external_code and db.query(SchoolModel.id).filter_by(
+            external_code=data.external_code
+        ).first():
+            raise HTTPException(409, "Школа с таким кодом уже существует") from exc
+        raise
 
     db.add(
         AuditEventModel(
@@ -54,7 +67,7 @@ def create_school(
     return {"id": school.id, "name": school.name, "external_code": school.external_code}
 
 
-@router.get("/schools")
+@router.get("/schools", response_model=list[out.School])
 def list_schools(
     db: Session = Depends(get_db),
     user: UserModel = Depends(get_current_user),
@@ -77,7 +90,7 @@ def list_schools(
     ]
 
 
-@router.post("/schools/{school_id}/members", status_code=201)
+@router.post("/schools/{school_id}/members", status_code=201, response_model=out.Membership)
 def add_school_member(
     school_id: str,
     data: AccessCreate,

@@ -36,8 +36,10 @@ class SessionSchool(BaseModel):
     teacher_id: str | None
     archived: bool = False
     started_on: date | None = None
+    restore_on: date | None = None
 
 
 class CurrentUserOut(UserOut):
+    time_zone: str
     roles: list[str]
     schools: list[SessionSchool]

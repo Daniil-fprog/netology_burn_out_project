@@ -72,6 +72,7 @@ function WeekStrip({ days, selected, today, onPick }) {
               aria-label={label}
               aria-pressed={active}
               className={`week-day${active ? ' week-day--active' : ''}${date > today ? ' week-day--off' : ''}`}
+              disabled={date > today}
               onClick={() => onPick(date)}
               title={label}
             >
@@ -567,9 +568,11 @@ function WorkloadDay({ startedOn, archived, userId, schoolId, teacherId, date, t
     <Card size="small" className="journal-card journal-calendar">
       <div className="date-nav">
         <Button type="text" icon={<LeftOutlined />} aria-label="Предыдущая неделя" onClick={() => pickDate(fmtDate(dayjs(date).subtract(1, 'week')))} />
-        <DatePicker value={dayjs(date)} onChange={(value) => value && pickDate(fmtDate(value))} format="D MMMM YYYY"
+        <DatePicker maxDate={dayjs(today)} value={dayjs(date)} onChange={(value) => value && pickDate(fmtDate(value))} format="D MMMM YYYY"
           allowClear={false} variant="borderless" inputReadOnly suffixIcon={null} className="date-nav-picker" aria-label="Выбрать дату" />
-        <Button type="text" icon={<RightOutlined />} aria-label="Следующая неделя" onClick={() => pickDate(fmtDate(dayjs(date).add(1, 'week')))} />
+        <Button type="text" icon={<RightOutlined />} aria-label="Следующая неделя"
+          disabled={!dayjs(date).isBefore(dayjs(today), 'isoWeek')}
+          onClick={() => pickDate(fmtDate(dayjs(date).add(1, 'week')) > today ? today : fmtDate(dayjs(date).add(1, 'week')))} />
       </div>
       {!weekReady && week.isFetching ? <Skeleton.Input active block style={{ height: 56 }} /> : <WeekStrip days={strip} selected={date} today={today} onPick={pickDate} />}
       {!loading && !completed && (
@@ -761,7 +764,10 @@ function WorkloadDay({ startedOn, archived, userId, schoolId, teacherId, date, t
 export default function MyWorkload() {
   const { user, school, teacherId } = useSession();
   const [params, setParams] = useSearchParams();
-  const [today, setToday] = useState(() => fmtDate(dayjs()));
+  const calendar = useMemo(() => new Intl.DateTimeFormat('sv-SE', {
+    timeZone: user?.time_zone ?? 'Europe/Moscow',
+  }), [user?.time_zone]);
+  const [today, setToday] = useState(() => calendar.format(new Date()));
   const [pendingDate, setPendingDate] = useState(null);
   const parameter = params.get('date');
   const candidate = dayjs(parameter);
@@ -773,8 +779,7 @@ export default function MyWorkload() {
     let timer;
     const checkDate = () => {
       clearTimeout(timer);
-      const now = dayjs();
-      const current = fmtDate(now);
+      const current = calendar.format(new Date());
       if (current !== today) {
         const state = dayStore(key).snapshot();
         if (!selected && (state.draft || state.saving)) {
@@ -785,7 +790,7 @@ export default function MyWorkload() {
         }
         setToday(current);
       }
-      timer = setTimeout(checkDate, now.add(1, 'day').startOf('day').diff(now) + 50);
+      timer = setTimeout(checkDate, 60_050 - (Date.now() % 60_000));
     };
     checkDate();
     window.addEventListener('focus', checkDate);
@@ -797,7 +802,7 @@ export default function MyWorkload() {
       window.removeEventListener('pageshow', checkDate);
       document.removeEventListener('visibilitychange', checkDate);
     };
-  }, [today, date, selected, key, params, setParams]);
+  }, [calendar, today, date, selected, key, params, setParams]);
 
   const pickDate = (value) => {
     if (selected && date === value) return;
