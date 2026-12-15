@@ -7,7 +7,8 @@ from fastapi import (
     HTTPException,
     Query,
 )
-from sqlalchemy import case, extract, func
+from sqlalchemy import String, case, cast, extract, func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import EXCLUDED_DAY_TYPES, HOURS_PER_DAY, WORKDAYS
@@ -194,7 +195,15 @@ def create_daily_log(
         ),
     )
     db.add(log)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        if db.query(DailyWorkLogModel).filter_by(
+            teacher_id=data.teacher_id, work_date=data.work_date
+        ).first():
+            raise HTTPException(status_code=409, detail="Запись за эту дату уже существует")
+        raise
 
     for entry in data.entries:
         db.add(
@@ -237,8 +246,10 @@ def patch_actual(
 
     own_teacher = require_own_teacher(db, user.id, school_id)
 
-    log = (
-        db.query(DailyWorkLogModel)
+    # в sqlite есть даты с микросекундами и без них, сохраняем исходную точность
+    version = cast(DailyWorkLogModel.updated_at, String)
+    record = (
+        db.query(DailyWorkLogModel, version)
         .join(TeacherModel)
         .filter(
             DailyWorkLogModel.id == record_id,
@@ -247,19 +258,17 @@ def patch_actual(
         .first()
     )
 
-    if not log or log.teacher_id != own_teacher.id:
+    if not record or record[0].teacher_id != own_teacher.id:
         raise HTTPException(status_code=404, detail="Запись не найдена")
 
+    log, stored_version = record
     require_current_period(own_teacher, log.work_date)
-    if if_match and if_match.strip('"') != str(log.updated_at.timestamp()):
+    if if_match is not None and if_match.strip('"') != str(log.updated_at.timestamp()):
         raise HTTPException(status_code=409, detail="Запись изменилась")
 
     changes = data.model_dump(exclude_unset=True, exclude={"entries"})
 
     old = {key: str(getattr(log, key)) for key in changes}
-
-    for key, value in changes.items():
-        setattr(log, key, value)
 
     if data.entries is not None:
         work_type_ids = {entry.work_type_id for entry in data.entries}
@@ -277,6 +286,21 @@ def patch_actual(
                 status_code=422, detail="Неизвестный или архивный тип работы"
             )
 
+    # проверяем версию и обновляем журнал до замены его работ
+    now = datetime.now(timezone.utc)
+    completed = changes.get("status", log.status) == DailyLogStatus.COMPLETED
+    updated = db.query(DailyWorkLogModel).filter(
+        DailyWorkLogModel.id == log.id, version == stored_version,
+    ).update({
+        **changes,
+        "updated_at": now,
+        "completed_at": now if completed else None,
+        "completed_by": user.id if completed else None,
+    }, synchronize_session=False)
+    if not updated:
+        raise HTTPException(status_code=409, detail="Запись изменилась")
+
+    if data.entries is not None:
         db.query(ActualWorkEntryModel).filter_by(daily_log_id=log.id).delete(
             synchronize_session=False
         )
@@ -291,13 +315,6 @@ def patch_actual(
                     **values,
                 )
             )
-
-    if log.status == DailyLogStatus.COMPLETED:
-        log.completed_at = datetime.now(timezone.utc)
-        log.completed_by = user.id
-    else:
-        log.completed_at = None
-        log.completed_by = None
 
     db.add(
         AuditEventModel(

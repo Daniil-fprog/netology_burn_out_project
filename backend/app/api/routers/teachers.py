@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.core.access import (
     TEACHER_DIRECTORY_ROLES, user_role_codes,
     get_teacher_id_filter,
+    require_own_teacher,
     require_school_access,
 )
 from app.core.enum import AuditAction, AuditEntityType, RoleCode
@@ -101,6 +102,32 @@ def transfer(
     require_school_access(db, user.id, school_id, {RoleCode.SYSTEM_ADMIN})
     require_school_access(db, user.id, data.school_id, {RoleCode.SYSTEM_ADMIN})
     return transfer_teacher(db, school_id, teacher_id, data, user.id)
+
+
+@router.get("/schools/{school_id}/colleagues")
+def list_colleagues(
+    school_id: str,
+    page_no: int = Query(1, alias="page", ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    db: Session = Depends(get_db),
+    user: UserModel = Depends(get_current_user),
+):
+    """Возвращает имена и предметы действующих коллег преподавателя в его школе."""
+
+    require_school_access(db, user.id, school_id, {RoleCode.TEACHER})
+    teacher = require_own_teacher(db, user.id, school_id)
+
+    query = db.query(TeacherModel.full_name, TeacherModel.subject).filter(
+        TeacherModel.school_id == school_id,
+        TeacherModel.is_active.is_(True),
+        TeacherModel.id != teacher.id,
+    )
+    return paginate(
+        query.order_by(TeacherModel.full_name, TeacherModel.subject, TeacherModel.id),
+        page_no,
+        page_size,
+        lambda item: {"full_name": item.full_name, "subject": item.subject},
+    )
 
 
 @router.get("/schools/{school_id}/teachers")

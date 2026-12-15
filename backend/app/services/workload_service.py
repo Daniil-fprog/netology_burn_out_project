@@ -62,6 +62,7 @@ def daily_dict(teacher: TeacherModel, actual_log: DailyWorkLogModel) -> dict:
         "day_type": actual_log.day_type,
         "actual": {
             "id": actual_log.id,
+            "version": str(actual_log.updated_at.timestamp()),
             "status": actual_log.status,
             "total_hours": num(hours.total),
             "total_complete": actual_log.status == DailyLogStatus.COMPLETED,

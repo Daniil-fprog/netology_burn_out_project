@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Alert, Button, Form, Input } from 'antd';
 import { useSession } from '../session/SessionContext';
 import { API_MODE } from '../api/http';
+import BrandMark from '../components/BrandMark';
 import { APP_NAME } from '../brand';
 
 const WEEK = [['Пн', 52, 18, 3], ['Вт', 56, 12, 3], ['Ср', 48, 26, 4], ['Чт', 58, 10, 3], ['Пт', 50, 30, 4], ['Сб', 0, 22, 2], ['Вс', 0, 0, 1]];
@@ -13,7 +14,7 @@ const STEPS = ['Вы создаёте аккаунт', 'Администрато
 function Brand() {
   return (
     <div className="auth-brand">
-      <span className="auth-brand-mark">{APP_NAME[0]}</span>
+      <BrandMark />
       <span>{APP_NAME}</span>
     </div>
   );
@@ -23,7 +24,7 @@ function WeekPicture() {
   return (
     <div className="auth-week" aria-hidden="true">
       <div className="auth-week-head">
-        <span>Неделя учителя</span>
+        <span>Пример недели</span>
         <b>47,5 ч</b>
       </div>
       <div className="auth-week-bars">
@@ -77,7 +78,7 @@ function LoginForm() {
         <Input.Password size="large" autoComplete="current-password" />
       </Form.Item>
       <Button type="primary" htmlType="submit" size="large" block loading={pending} className="auth-submit">Войти</Button>
-      <span className="auth-muted">Забыли пароль? Его сбрасывает администратор школы.</span>
+      <span className="auth-muted">Забыли пароль? Обратитесь к администратору школы.</span>
       {API_MODE === 'mock' && (
         <span className="auth-demo">Режим заглушек · логины teacher, director, head, group_head, admin, newbie · пароль demo</span>
       )}
@@ -114,7 +115,7 @@ function RegisterForm() {
       <Form.Item name="login" label="Логин" extra="Его вы будете вводить при входе" rules={[{ required: true, whitespace: true, message: 'Придумайте логин' }]}>
         <Input size="large" autoComplete="username" maxLength={64} />
       </Form.Item>
-      <Form.Item name="password" label="Пароль" rules={[{ required: true, message: 'Придумайте пароль' }, { min: 6, message: 'Не короче 6 символов' }]}>
+      <Form.Item name="password" label="Пароль" extra="Минимум 6 символов" rules={[{ required: true, message: 'Придумайте пароль' }, { min: 6, message: 'Не короче 6 символов' }]}>
         <Input.Password size="large" autoComplete="new-password" />
       </Form.Item>
       <Form.Item name="phone" label={<span>Телефон <span className="auth-muted">· необязательно</span></span>}>
@@ -144,15 +145,11 @@ export default function Landing({ tab = 'login' }) {
           <Link to={isLogin ? '/register' : '/login'} className="auth-field-link">{isLogin ? 'Регистрация' : 'Войти'}</Link>
         </div>
         <div className="auth-pitch">
-          <h2>Видно, сколько на самом деле работает учитель</h2>
-          <p>Пара минут в день: чем был занят и как себя чувствуешь. Руководитель видит фактические часы и динамику самочувствия, но не ваши тексты.</p>
+          <h2>Сколько времени и сил занимает ваша работа?</h2>
+          <p>Записывайте часы в школе и дома. Отмечайте, как прошёл день, и смотрите, как меняется самочувствие в течение недели.</p>
         </div>
         <WeekPicture />
-        <div className="auth-points">
-          <span>Факт по видам работ</span>
-          <span>Анкеты за 2 минуты</span>
-          <span>Тексты видите только вы</span>
-        </div>
+        <p className="auth-privacy">В отчётах для руководителя видны часы и оценки самочувствия. Тексты ваших ответов скрыты.</p>
       </section>
       <main className="auth-main">
         {isLogin ? <LoginForm key="l" /> : <RegisterForm key="r" />}

@@ -1,13 +1,14 @@
 import { Card, Tag } from 'antd';
 import { colors } from '../theme';
+import { PageHelp } from './SiteTour';
 
-const nf = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1, minimumFractionDigits: 1 });
-const nf0 = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });
+const nf = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2, minimumFractionDigits: 1 });
+const nf0 = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
 
 export const fmtH = (v, { sign = false } = {}) => {
   if (v == null || Number.isNaN(v)) return '—';
-  const s = nf.format(Math.abs(v) < 0.05 ? 0 : v);
-  return sign && v > 0.05 ? `+${s}` : s;
+  const s = nf.format(Math.abs(v) < 0.005 ? 0 : v);
+  return sign && v >= 0.005 ? `+${s}` : s;
 };
 export const fmtN = (v) => (v == null ? '—' : nf0.format(v));
 export const fmtPct = (v) => (v == null ? '—' : `${v > 0 ? '+' : ''}${Math.round(v * 100)}%`);
@@ -16,7 +17,7 @@ export function PageHead({ title, sub, extra }) {
   return (
     <div className="page-head">
       <div>
-        <h1>{title}</h1>
+        <div className="heading-with-help"><h1>{title}</h1><PageHelp /></div>
         {sub && <div className="sub">{sub}</div>}
       </div>
       {extra && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{extra}</div>}
@@ -34,13 +35,13 @@ export function StatusTag({ status }) {
 }
 
 export function Kpi({ label, value, unit, hint, tone, highlight = false }) {
-  const color = tone === 'fact' ? colors.factText : tone === 'plan' ? colors.planText : colors.text;
+  const color = tone === 'fact' ? 'var(--fact-text)' : tone === 'plan' ? colors.planText : 'var(--text)';
   return (
-    <Card size="small" style={{ height: '100%', ...(highlight ? { background: colors.factSoft, borderColor: '#F1D3B4' } : null) }}>
+    <Card size="small" style={{ height: '100%', ...(highlight ? { background: 'var(--fact-soft)', borderColor: 'var(--border)' } : null) }}>
       <div className="kpi-label">{label}</div>
       <div className="kpi-value" style={{ color }}>
         {value}
-        {unit && <span style={{ fontSize: 15, fontWeight: 400, color: colors.muted }}> {unit}</span>}
+        {unit && <span style={{ fontSize: 15, fontWeight: 400, color: 'var(--muted)' }}> {unit}</span>}
       </div>
       {hint && <div className="kpi-hint">{hint}</div>}
     </Card>

@@ -1,0 +1,52 @@
+.mera-history .mera-history-period { grid-template-columns: minmax(0, 1fr); }
+.mera-history .mera-history-pagination { justify-content: center; flex-wrap: wrap; row-gap: 8px; margin-bottom: 12px; }
+.mera-history .response-entry { margin: 6px 0; border-radius: 10px; }
+.mera-history .response-entry summary { gap: 8px 12px; padding: 11px 14px; }
+.mera-history .response-period { gap: 1px 10px; overflow-wrap: anywhere; }
+.mera-history .response-period strong { font-size: 15px; }
+.mera-history .response-period > span { font-size: 13px; }
+.mera-history .response-more { padding: 0 14px 12px; }
+.mera-history .response-links { padding-top: 9px; margin-top: 9px; }
+.mera-history .mera-history-score { min-width: 0; font-size: 13px; gap: 6px; }
+.mera-history .score-sq { width: 24px; height: 24px; }
+.mera-history .log-entry summary {
+  grid-template-areas: "period status total arrow";
+  grid-template-columns: minmax(0, 1fr) auto minmax(90px, auto) auto;
+}
+.mera-history .log-entry summary .ant-tag { grid-area: status; justify-self: start; }
+.mera-history .log-total { grid-area: total; text-align: right; font-variant-numeric: tabular-nums; }
+.mera-history .log-entry .summary-line { margin-bottom: 6px; }
+.mera-history .summary-line .ant-tag { white-space: normal; }
+
+@container (width >= 830px) {
+  .mera-history .response-entry:not(.log-entry) summary {
+    grid-template-areas: "period scores status arrow";
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) 126px auto;
+  }
+  .mera-history .response-period { display: grid; }
+  .mera-history .response-entry summary .mera-history-scores { column-gap: 10px; }
+}
+@container (width < 570px) {
+  .mera-history .log-entry summary {
+    grid-template-areas: "period period arrow" "status total total";
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+  .mera-history .response-entry summary { padding: 10px; }
+  .mera-history .response-more { padding-inline: 10px; }
+  .mera-history .response-entry summary .mera-history-scores { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+  .mera-history .response-entry summary .mera-history-score {
+    display: flex;
+    flex-direction: column-reverse;
+    justify-content: end;
+    text-align: center;
+    font-size: 12px;
+    gap: 4px;
+  }
+}
+@media (max-width: 575px) {
+  .mera-history .ant-tabs .ant-tabs-tab { font-size: 14px; }
+  .mera-history .ant-tabs .ant-tabs-tab + .ant-tabs-tab { margin-left: 14px; }
+  .mera-history .mera-history-filters .ant-select { flex: 1 1 160px; min-width: 0; }
+  .mera-history .mera-calendar-days button { padding: 0; }
+  .mera-history .mera-history-date-controls .ant-picker { min-width: 0; }
+}

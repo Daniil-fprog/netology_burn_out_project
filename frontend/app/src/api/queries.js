@@ -100,10 +100,10 @@ export function useUserAccess(userId) {
   return { roles, memberships, grant, revoke, addMember, removeMember };
 }
 
-export const useUsers = ({ enabled = true } = {}) => useQuery({
+export const useUsers = ({ enabled = false } = {}) => useQuery({
   queryKey: ['users'],
   queryFn: ({ signal }) => usersApi.list({ signal }),
-  enabled,
+  enabled: Boolean(enabled),
   staleTime: 30_000,
 });
 
@@ -118,8 +118,9 @@ export const useDailyRange = (schoolId, { dateFrom, dateTo, teacherId, sort = 'd
 export function useSaveDay(schoolId) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ recordId, body }) => (recordId
-      ? workloadApi.patch(schoolId, recordId, body)
+    networkMode: 'always',
+    mutationFn: ({ recordId, body, version }) => (recordId
+      ? workloadApi.patch(schoolId, recordId, body, version)
       : workloadApi.create(schoolId, body)),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['schools', schoolId] }),
   });
@@ -196,7 +197,7 @@ export function useDeactivateResponse(schoolId) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id) => surveysApi.setStatus(schoolId, id, 'deactivated'),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['schools', schoolId, 'survey-responses'] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['schools', schoolId] }),
   });
 }
 

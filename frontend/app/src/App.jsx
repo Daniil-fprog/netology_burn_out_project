@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { Result, Button } from 'antd';
 import AppLayout from './layout/AppLayout';
 import { sections, homePath } from './routes';
@@ -9,8 +9,10 @@ import Forbidden from './pages/Forbidden';
 import NotFound from './pages/NotFound';
 
 const Landing = lazy(() => import('./pages/Landing'));
+const Profile = lazy(() => import('./pages/Profile'));
 const PendingAccess = lazy(() => import('./pages/PendingAccess'));
 const pages = {
+  overview: lazy(() => import('./pages/Overview')),
   'my-workload': lazy(() => import('./pages/MyWorkload')),
   'my-surveys': lazy(() => import('./pages/Surveys')),
   history: lazy(() => import('./pages/History')),
@@ -18,6 +20,7 @@ const pages = {
   'work-types': lazy(() => import('./pages/WorkTypes')),
   schools: lazy(() => import('./pages/Schools')),
   users: lazy(() => import('./pages/Users')),
+  help: lazy(() => import('./pages/Help')),
 };
 const ResponseDetails = lazy(() => import('./pages/ResponseDetails'));
 const AnalyticsPage = pages.analytics;
@@ -29,12 +32,13 @@ function Guard({ section, narrow, children }) {
   }
   const s = sections.find((x) => x.key === section);
   if (!s.roles.includes(role)) return <Forbidden />;
-  return <Suspense fallback={<PageSkeleton narrow={narrow ?? s.narrow} />}>{children}</Suspense>;
+  return <Suspense fallback={<PageSkeleton narrow={narrow} />}>{children}</Suspense>;
 }
 
 export default function App() {
   const session = useSession();
   const location = useLocation();
+  const navigate = useNavigate();
 
   if (session.status === 'loading') return <FullScreenSkeleton />;
   if (session.status === 'error') {
@@ -54,7 +58,7 @@ export default function App() {
           <Route path="/" element={<Landing />} />
           <Route path="/login" element={<Landing tab="login" />} />
           <Route path="/register" element={<Landing tab="register" />} />
-          <Route path="*" element={<Navigate to="/login" replace state={{ from: location.pathname }} />} />
+          <Route path="*" element={<Navigate to="/login" replace state={{ from: location.pathname + location.search }} />} />
         </Routes>
       </Suspense>
     );
@@ -65,12 +69,22 @@ export default function App() {
 
   const home = homePath[session.role];
   const from = location.state?.from;
+  // во вложенных Routes теряется параметр viewTransition
+  const openSection = (event) => {
+    if (!document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (event.defaultPrevented || event.detail === 0 || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const path = event.currentTarget.pathname;
+    if (path === location.pathname) return;
+    event.preventDefault();
+    navigate(path, { viewTransition: true });
+  };
   return (
     <Routes>
       {['/login', '/register'].map((p) => (
         <Route key={p} path={p} element={<Navigate to={from && from !== '/' ? from : home} replace />} />
       ))}
-      <Route element={<AppLayout />}>
+      <Route element={<AppLayout openSection={openSection} />}>
+        <Route path="profile" element={<Suspense fallback={<PageSkeleton narrow />}><Profile /></Suspense>} />
         <Route index element={<Navigate to={home} replace />} />
         {sections.map((s) => {
           const Page = pages[s.key];

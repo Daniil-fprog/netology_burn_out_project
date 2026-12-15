@@ -97,6 +97,7 @@ function dailyDict(teacher, log, comments = true) {
     day_type: log.day_type,
     actual: {
       id: log.id,
+      version: log.updated_at,
       status: log.status,
       total_hours: total,
       total_complete: log.status === 'completed',
@@ -456,6 +457,18 @@ const routes = [
     },
   },
   {
+    method: 'GET', path: '/api/v1/schools/:schoolId/colleagues',
+    handle: ({ user, params, query }) => {
+      requireSchool(user, params.schoolId, ['teacher']);
+      const own = requireOwnTeacher(user, params.schoolId);
+      const items = db.teachers
+        .filter((t) => t.school_id === params.schoolId && t.is_active && t.id !== own.id)
+        .map(({ full_name, subject }) => ({ full_name, subject }))
+        .sort((a, b) => (a.full_name ?? '').localeCompare(b.full_name ?? '', 'ru'));
+      return page(items, query);
+    },
+  },
+  {
     method: 'GET', path: '/api/v1/schools/:schoolId/teachers',
     handle: ({ user, params, query }) => {
       requireSchool(user, params.schoolId, DIRECTORY_ROLES);
@@ -645,12 +658,13 @@ const routes = [
   },
   {
     method: 'PATCH', path: '/api/v1/schools/:schoolId/workload/daily/:recordId',
-    handle: ({ user, params, body }) => {
+    handle: ({ user, params, body, ifMatch }) => {
       requireSchool(user, params.schoolId, ['teacher']);
       const t = requireOwnTeacher(user, params.schoolId);
       const log = db.dailyLogs.find((l) => l.id === params.recordId);
       if (!log || log.teacher_id !== t.id) throw new ApiError(404, 'Запись не найдена');
       if (log.work_date < t.started_on) throw new ApiError(403, 'Дата предшествует переводу');
+      if (ifMatch != null && ifMatch !== log.updated_at) throw new ApiError(409, 'Запись изменилась');
       if (body.entries) {
         validateEntries(body.entries);
         log.entries = toEntries(body.entries, user.id);
@@ -857,7 +871,7 @@ function match(pattern, path) {
   return params;
 }
 
-export async function mockFetch({ method, path, query: rawQuery = {}, body, token, responseType }) {
+export async function mockFetch({ method, path, query: rawQuery = {}, body, token, responseType, ifMatch }) {
   await latency();
   const today = dayjs().format('YYYY-MM-DD');
   for (const t of db.teachers) {
@@ -870,7 +884,7 @@ export async function mockFetch({ method, path, query: rawQuery = {}, body, toke
     const params = match(route.path, cleanPath);
     if (!params) continue;
     const user = route.auth === false ? null : currentUser(token);
-    return route.handle({ user, params, query, body: clone(body ?? {}), responseType });
+    return route.handle({ user, params, query, body: clone(body ?? {}), responseType, ifMatch });
   }
   throw new ApiError(404, `Заглушка не реализована: ${method} ${cleanPath}`);
 }

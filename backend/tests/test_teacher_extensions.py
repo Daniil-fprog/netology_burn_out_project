@@ -3,6 +3,8 @@ from decimal import Decimal
 from types import SimpleNamespace
 import time
 
+from sqlalchemy import text
+
 from app.core.enum import (
     AuditAction,
     AuditEntityType,
@@ -815,6 +817,38 @@ def test_daily_workload_returns_one_date_or_period_report(
         params={"date_from": "2026-11-22", "date_to": "2026-11-21"},
     )
     assert reversed_analytics_period.status_code == 422
+
+    daily_url = f"/api/v1/schools/{school.id}/workload/daily"
+    actual = report["items"][0]["actual"]
+    url = f"{daily_url}/{actual['id']}"
+    version = actual["version"]
+    assert version == create_response.json()["actual"]["version"]
+    headers = {**auth_headers, "If-Match": f'"{version}"'}
+    saved = client.patch(url, headers=headers, json={"status": "draft", "comment": "Первое окно"})
+    assert saved.status_code == 200
+    draft_version = saved.json()["actual"]["version"]
+    assert draft_version != version
+    conflict = client.patch(url, headers=headers, json={"comment": "Второе окно", "entries": []})
+    assert conflict.status_code == 409
+    latest = client.get(daily_url, headers=auth_headers, params={"date_from": "2026-11-21"})
+    assert latest.json()["items"][0]["actual"] == saved.json()["actual"]
+
+    headers["If-Match"] = draft_version
+    cleared = client.patch(url, headers=headers, json={"entries": []})
+    assert cleared.status_code == 200
+    assert cleared.json()["actual"]["version"] != draft_version
+    assert not cleared.json()["actual"]["entries"]
+    assert client.patch(url, headers=headers, json={"comment": "Правка"}).status_code == 409
+
+    db_session.execute(
+        text("UPDATE workload_daily_logs SET updated_at = :stamp WHERE id = :id"),
+        {"stamp": "2026-11-21 16:30:00", "id": actual["id"]},
+    )
+    db_session.commit()
+    legacy = client.get(daily_url, headers=auth_headers, params={"date_from": "2026-11-21"})
+    headers["If-Match"] = legacy.json()["items"][0]["actual"]["version"]
+    assert client.patch(url, headers=headers, json={"comment": "Правка"}).status_code == 200
+    assert client.patch(url, headers=headers, json={"comment": "Повтор"}).status_code == 409
 
 
 def test_me_limits_schools_and_returns_roles(client, db_session, test_user, auth_headers):

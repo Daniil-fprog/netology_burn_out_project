@@ -1,0 +1,32 @@
+.directory-toolbar.account-toolbar { display: grid; grid-template-columns: minmax(180px, 1.5fr) repeat(4, minmax(0,1fr)); }
+.account-toolbar .ant-select, .account-toolbar > * { width: 100%; min-width: 0; }
+.account-toolbar .ant-btn { width: fit-content; padding-inline: 0; }
+.directory-entry.account-entry { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(110px,.65fr) 118px; }
+.account-entry > * { min-width: 0; overflow-wrap: anywhere; }
+.account-roles .ant-tag { margin: 2px 4px 2px 0; }
+.account-state { font-size: 14px; color: var(--muted); }
+.account-state.ready { color: var(--primary); }
+.account-state.needs-setup { color: var(--fact-text); font-weight: 600; }
+.access-steps { display: flex; flex-wrap: wrap; gap: 4px; margin: 20px 0 8px; }
+.access-steps button { flex: 1 1 auto; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); color: var(--text); font: inherit; font-size: 14px; padding: 10px 6px; cursor: pointer; }
+.access-steps button[aria-pressed="true"] { background: var(--soft); color: var(--emphasis); border-color: var(--primary); font-weight: 600; }
+@media (max-width: 1399px) {
+  .directory-toolbar.account-toolbar { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .account-toolbar > :first-child { grid-column: 1 / -1; }
+}
+@media (max-width: 850px), (min-width: 992px) and (max-width: 1100px) {
+  .directory-toolbar.account-toolbar, .directory-entry.account-entry { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .directory-entry.account-entry { gap: 8px 12px; }
+  .account-entry .ant-btn { justify-self: end; }
+}
+@media (max-width: 560px) {
+  .account-tabs .ant-tabs-tab { font-size: 14px; }
+  .account-entry .directory-entry-main, .account-roles { grid-column: 1 / -1; }
+  .account-toolbar .ant-select { font-size: 14px; }
+}
+@media (max-width: 370px) {
+  .account-tabs .ant-tabs-tab { font-size: 13px; }
+  .directory-toolbar.account-toolbar { grid-template-columns: minmax(0, 1fr); }
+}
+.account-toolbar .ant-select-single { height: auto; min-height: 38px; }
+.account-toolbar .ant-select-single .ant-select-selector .ant-select-selection-item { white-space: normal; line-height: 1.35; padding-block: 8px; overflow-wrap: anywhere; }

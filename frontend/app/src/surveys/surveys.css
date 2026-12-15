@@ -1,0 +1,339 @@
+.page--surveys .survey-title { align-items: center; flex-wrap: wrap; }
+.page--surveys .survey-title .ant-btn { padding-inline: 0; }
+.page--surveys .survey-q { padding: 0 0 14px; margin-top: 16px; }
+.page--surveys .survey-q legend { margin-bottom: 6px; }
+.page--surveys .chip { min-height: 42px; height: auto; max-width: 100%; white-space: normal; padding-block: 6px; overflow-wrap: anywhere; }
+.page--surveys .survey-tab--on { background: var(--soft); }
+.page--surveys .survey-tabs { grid-auto-columns: minmax(0, 1fr); }
+.page--surveys .survey-tab { min-width: 0; overflow-wrap: anywhere; }
+.page--surveys .tab-badge { white-space: normal; }
+#survey-step-heading { font-size: 17px; margin: 0; color: var(--primary); scroll-margin-top: 100px; }
+.page--surveys .form-actions.mera-survey-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; }
+.mera-survey-actions .ant-btn { min-width: 104px; min-height: 44px; height: auto; white-space: normal; }
+.survey-completed { text-align: center; }
+.survey-completed .ant-card-body > .anticon { color: var(--primary); font-size: 40px; margin-top: 10px; }
+.survey-completed h2 { font-size: 22px; margin: 10px 0 6px; }
+.survey-completed p { margin: 0 0 18px; font-size: 14px; color: var(--muted); }
+.survey-completed .survey-view-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 20px; background: var(--primary); color: var(--surface); border-radius: 10px; font-weight: 500; }
+.survey-upcoming { margin: 24px auto 16px; max-width: 480px; text-align: left; border-top: 1px solid var(--border); padding-top: 18px; }
+.survey-upcoming h3 { margin: 0 0 10px; font-size: 16px; }
+.survey-upcoming div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; font-size: 14px; padding-bottom: 6px; color: var(--muted); }
+.survey-upcoming b { font-weight: 500; color: var(--text); }
+.survey-completed details { text-align: left; margin: auto; max-width: 480px; }
+.survey-completed summary { font-size: 14px; color: var(--primary); cursor: pointer; }
+@media (max-width: 560px) {
+  .page--surveys .survey-completed .ant-card-body, .mera-history > .ant-card > .ant-card-body { padding-inline: 14px; }
+  .page--surveys .mera-survey-actions .ant-btn { flex: 1 1 auto; }
+  .page--surveys .mera-scale-option { min-width: 34px; flex-basis: 34px; }
+}
+
+.survey-history-link, .survey-consent-settings summary { font-size: 14px; color: var(--primary); cursor: pointer; }
+.survey-consent-settings { margin-top: 18px; }
+.page--surveys .page-head { margin-bottom: 10px; }
+@media (max-width: 1099px) {
+  .page--surveys .survey-tab:only-child { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px; }
+  .page--surveys .survey-tab:only-child .tab-badge { margin: 0 0 0 auto; }
+  .page--surveys .survey-tab-period { font-size: 13px; margin: 0; }
+  .page--surveys .survey-banner { padding: 0; border: 0; background: none; font-size: 13px; }
+  .page--surveys .survey-banner b { display: none; }
+}
+
+.mera-survey-progress {
+  margin: 12px 0 18px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--soft);
+}
+
+.mera-survey-progress-copy {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  font-size: 14px;
+}
+
+.mera-survey-progress-copy .ant-btn {
+  padding-inline: 0;
+}
+
+.mera-survey-progress progress {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin-top: 8px;
+  border: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--surface);
+  color: var(--primary);
+}
+
+.mera-survey-progress progress::-webkit-progress-bar { background: var(--surface); }
+.mera-survey-progress progress::-webkit-progress-value { background: var(--primary); }
+.mera-survey-progress progress::-moz-progress-bar { background: var(--primary); }
+
+.mera-scale-guide,
+.mera-field-hint,
+.mera-survey-storage {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.mera-scale-guide {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.mera-scale-guide span + span { text-align: right; }
+
+.mera-scale-buttons {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.mera-scale-option {
+  flex: 1 1 42px;
+  position: relative;
+  min-width: 42px;
+}
+
+.mera-scale-option input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.mera-scale-option .scale-btn {
+  display: grid;
+  place-items: center;
+}
+
+.mera-scale-option input:focus-visible + .scale-btn,
+.page--surveys .survey-q:focus-visible,
+.mera-history-calendar button:focus-visible,
+.mera-response-back:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.mera-scale-option input:disabled + .scale-btn { cursor: default; }
+
+.mera-survey-storage {
+  margin: 8px 0 0;
+  text-align: right;
+}
+
+.mera-history-period {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.mera-history-period-label { font-size: 14px; }
+
+.mera-history-date-controls,
+.mera-history-presets,
+.mera-history-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.mera-history-date-controls .ant-picker {
+  width: min(100%, 330px);
+}
+
+.mera-history-presets [aria-pressed='true'] {
+  border-color: var(--primary);
+  background: var(--soft);
+  color: var(--text);
+}
+
+.mera-history-filters {
+  margin-bottom: 14px;
+}
+
+.mera-history-filters .ant-select {
+  flex: 0 1 180px;
+  max-width: 100%;
+}
+
+.mera-history-filters .ant-btn-primary { margin-left: auto; }
+
+.mera-history-calendar {
+  width: min(100%, 340px);
+  box-sizing: border-box;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.mera-calendar-header {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  text-align: center;
+  margin-bottom: 8px;
+}
+
+.mera-calendar-header strong::first-letter { text-transform: uppercase; }
+
+.mera-calendar-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+  text-align: center;
+}
+
+.mera-calendar-weekday {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.mera-calendar-days button {
+  min-height: 34px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+}
+
+.mera-calendar-days button:hover:not(:disabled) { border-color: var(--primary); }
+.mera-calendar-days button[aria-current='date'] { font-weight: 700; }
+.mera-calendar-days button[aria-pressed='true'] { border-color: var(--primary); background: var(--soft); }
+.mera-calendar-days button:disabled { opacity: .45; cursor: default; }
+
+.mera-history-detail-link { display: inline-block; white-space: nowrap; }
+.response-entry {
+  container-type: inline-size;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  margin: 10px 0;
+}
+.response-entry[open], .response-entry:hover { border-color: var(--primary); }
+.response-entry summary {
+  list-style: none; display: grid; cursor: pointer; align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas: "period status arrow" "scores scores scores";
+  gap: 14px; padding: 16px 18px; border-radius: inherit;
+}
+.response-entry summary::-webkit-details-marker { display: none; }
+.response-entry summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.response-period { grid-area: period; display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 12px; }
+.response-period strong { color: var(--text); font-size: 17px; text-wrap: balance; }
+.response-period > span { color: var(--muted); font-size: 14px; }
+.response-entry summary > .resp-status { grid-area: status; justify-self: start; }
+.response-entry summary > .anticon { grid-area: arrow; color: var(--primary); font-size: 14px; }
+.response-entry[open] summary > .anticon { transform: rotate(90deg); }
+.response-entry summary > .mera-history-scores, .response-entry summary > .muted { grid-area: scores; }
+.response-entry .mera-history-scores {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 16px;
+}
+.response-entry .mera-history-score { max-width: none; font-size: 14px; gap: 8px; color: var(--text); }
+.response-more { padding: 0 18px 14px; }
+.response-links { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; border-top: 1px solid var(--border); padding-top: 12px; margin-top: 14px; font-size: 14px; color: var(--muted); }
+.response-links a { margin-left: auto; font-weight: 500; }
+.response-links .tone-chip { font-size: inherit; }
+@container (width < 570px) {
+  .response-entry summary { padding: 14px; gap: 10px; grid-template-areas: "period period arrow" "status status status" "scores scores scores"; }
+  .response-entry .mera-history-scores { grid-template-columns: 1fr; gap: 8px; }
+  .response-more { padding: 0 14px 12px; }
+}
+.mera-history-scores {
+  display: flex;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+}
+
+.mera-history-score {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  max-width: 220px;
+  overflow-wrap: anywhere;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.2;
+}
+.mera-history-score > :last-child { grid-column: 1; grid-row: 1; }
+.mera-history-score > :first-child { grid-column: 2; }
+
+.survey-help { margin-bottom: 16px; font-size: 14px; line-height: 1.5; }
+.survey-help summary { cursor: pointer; color: var(--primary); }
+.survey-help p { margin: 6px 0; max-width: 72ch; }
+
+.mera-history .mera-history-item {
+  display: grid;
+  align-items: start;
+  gap: 6px;
+}
+
+.mera-history-item-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+}
+
+.mera-history-pagination {
+  text-align: center;
+  margin-top: 12px;
+}
+
+.mera-export-scope p {
+  margin: 0 0 8px;
+}
+
+.mera-response-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  color: var(--primary);
+}
+
+.mera-response-card { margin-bottom: 12px; }
+
+.mera-response-row small { display: block; }
+.mera-response-row .choice-chip { max-width: 50%; white-space: normal; }
+
+.mera-response-score {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+}
+
+.mera-tone-wait {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+
+@media (max-width: 520px) {
+  .page--surveys .mera-survey-actions { grid-template-columns: 1fr; }
+  .mera-survey-storage { text-align: left; }
+  .mera-history-filters .ant-select { flex: 1 1 140px; }
+  .mera-history-filters .ant-btn-primary { margin-left: 0; }
+  .mera-history-scores { gap: 6px 12px; }
+  .mera-response .details-head { flex-wrap: wrap; }
+}
+.survey-privacy { color: var(--muted); font-size: 14px; line-height: 1.45; margin: 6px 0 12px; }
